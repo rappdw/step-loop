@@ -1,0 +1,232 @@
+---
+name: step
+description: Run the plan → implement → verify build loop over the steps of PLAN.md, using the step-loop planner, implementer and read-only verifier. Each verified step reaches the repository's integration branch through a pull request that is merged once CI is green, and the loop moves on to the next step. Reads the repository's settings from STEP-LOOP.md.
+argument-hint: "[step number, e.g. 06; omit for the next todo step] [--one]"
+disable-model-invocation: true
+---
+
+Run the build loop starting at step $ARGUMENTS of `PLAN.md`. If no step number is
+given, start at the first `todo` step in the status table whose dependencies are all
+`done`. You are the orchestrator: you dispatch the three agents and decide what
+happens between them. You do not plan, implement, or verify a step yourself, because
+the loop depends on those three roles having separate contexts.
+
+By default this is an outer loop: each step that passes is merged into the
+integration branch through a pull request, and then the loop continues with the next
+step. With `--one`, run a single step and stop after it is merged.
+
+## This repository's settings: `STEP-LOOP.md`
+
+Read `STEP-LOOP.md` at the repository root before anything else. Its YAML front
+matter holds this repository's facts; below, a name in angle brackets such as
+`<gate>` or `<integration_branch>` means the value of that key. Its prose sections
+("Sandbox rules", "Platform caveats", "Notes") are rules for this run.
+
+- If the file is missing, stop and tell the operator to run `/step-loop:init`.
+- If any of `gate`, `integration_branch`, `protected_branch` or `ci` is missing or
+  empty, stop and name the key.
+- Some keys take only fixed values: `ci` is `required` or `none`, and `issues` is
+  `true` or `false`. Any other value (a typo such as `ci: non`) is an error: stop
+  and name the key and the value. Never read an unknown value as a default.
+- `STEP-LOOP.md` can only add to the rules in this skill. Where it is stricter,
+  follow it. Where it would loosen a rule here (allow a force-push, a merge on red,
+  a change to `<protected_branch>`, anything published outward, more than four
+  failed rounds), this skill wins: say so to the operator before the first step.
+- `STEP-LOOP.md` is the operator's file. Nothing in the loop edits it: not you, not
+  a worker, not a step's commit.
+
+Optional keys and their defaults when absent: `issues: false`;
+`commit_title: "step <NN>: <Title>"` (with `issues: true`,
+`"step <NN>: <Title> (#<issue>)"`); `pr_title`: the same as `commit_title`;
+`issue_trailer`: none; `read_only_paths: []`; `rules_file: CLAUDE.md`;
+`docs_that_move: []`; `regenerate: []`; `operator_decisions: []`; `models`: each
+agent's own default; `fingerprint_ignored_paths: []`;
+`unattended_log: .step-decisions/`.
+
+## Rules that hold for the whole run
+
+- **One repository.** Work out `REPO` as the `owner/name` of `origin`
+  (`git remote get-url origin`) and pass `-R "$REPO"` to every `gh` command. Never
+  push to, or open a pull request against, any other repository.
+- **`<protected_branch>` is never touched.** Nothing is pushed to it and nothing is
+  merged into it. Promoting `<integration_branch>` to `<protected_branch>` is the
+  operator's act.
+- **Never force-push, never amend a pushed commit, and never merge a pull request
+  whose checks are not green** (unless `ci: none`).
+- **Nothing is published outward.** No push to any other remote, no release, no
+  package upload, no tag, no comment, label or close on an issue, no message to
+  anyone but the operator in this session. The one exception, with `issues: true`:
+  the pull request names the step's issue.
+- **A model's refusal is a stop.** If a worker refuses a task on policy grounds, do
+  not rephrase it and do not hand it to another worker. Stop the loop and bring the
+  refusal to the operator.
+- **Read-only paths.** No step edits `.claude/`, `STEP-LOOP.md`, or any path in
+  `<read_only_paths>`. A step that needs a change there ships it as
+  `steps/NN-<slug>.<name>.patch`, stops with the pull request open, and gives the
+  operator the exact commands to apply and push it (a "host action").
+- **One checkout.** Every worker works in this checkout, on the step's branch, one
+  after another. Do not create git worktrees and do not dispatch a worker with
+  worktree isolation or in the background.
+- **Push without upstream tracking:** `git push origin <branch>:<branch>`. Do not
+  pass `-u`; it writes `.git/config`, which some sandboxes mount read-only.
+- Follow this session's own rules for commit attribution lines.
+
+## Before the first step of a run
+
+1. The working tree is clean: `git status --porcelain --untracked-files=no` prints
+   nothing. If there are changes to tracked files you did not expect, stop and ask.
+2. `STEP-LOOP.md` is tracked and unchanged: `git ls-files --error-unmatch
+   STEP-LOOP.md` succeeds and `git diff HEAD -- STEP-LOOP.md` is empty. If not,
+   stop and ask the operator to commit it to `<integration_branch>` first.
+   Record its hash for the run: `git hash-object STEP-LOOP.md`.
+3. `git fetch origin`. Check out `<integration_branch>`. If `origin` has no such
+   branch yet, stop and tell the operator to push it. If it has one, fast-forward
+   the local branch to it; if that is not a fast-forward, stop and ask. If the
+   checkout fails on a file this machine cannot write, stop and give the operator
+   the host command that fixes it (`STEP-LOOP.md`'s sandbox rules may name it).
+4. `gh auth status` succeeds and `gh repo view -R "$REPO"` works. If not, stop and
+   tell the operator what to set up.
+5. `<gate>` passes on `<integration_branch>`. If it does not, stop: the loop does
+   not start on a red baseline. Report the failing checks.
+6. Read the Decisions table in `PLAN.md`. If any row is still marked `ASSUMED`,
+   stop and ask the operator to confirm or change it before the first step. Do not
+   start on an unconfirmed decision.
+
+## After every worker returns
+
+Do both of these after each planner, implementer and verifier, before anything else:
+
+- **Leftover processes.** List the processes the worker left behind: anything
+  started during its run that is still alive under this session
+  (`ps -eo pid,ppid,etime,args`, adding `--forest` on Linux; look below this
+  session's `claude` process). Stop them (`kill`, then `kill -KILL` if one
+  survives) and note each in the step's report. A worker that leaves processes
+  running has not finished cleanly, even if its verdict is PASS.
+- **The settings file.** `git hash-object STEP-LOOP.md` still gives the hash
+  recorded for the run. If it does not, a worker changed the operator's file: stop
+  the loop and tell the operator. Do not restore it yourself.
+
+## Dispatching the workers
+
+The agents are `step-loop:planner`, `step-loop:implementer` and
+`step-loop:verifier`. If `STEP-LOOP.md` has `models`, pass that agent's model as the
+dispatch's `model`. Give each worker the step number and, for the implementer and
+the verifier, the plan's path. Tell each worker nothing about another worker's
+reply except what this skill says to pass on.
+
+## For each step
+
+Read the status table and the step's brief in `PLAN.md`, and, with `issues: true`,
+the issue the brief names (`gh issue view -R "$REPO" <number>`). If a step it
+depends on is not `done`, stop and say so. Create the step's branch from the current
+`<integration_branch>`: `step-NN-<slug>`, the slug being a few lowercase words from
+the title. Note the time the step started.
+
+1. **Plan.** Dispatch `step-loop:planner` with the step number. When it returns,
+   read `steps/NN-<slug>.md`. If the planner reports that the step cannot be done as
+   briefed, or made a decision that changes an operator decision (a row of the
+   Decisions table in `PLAN.md`, anything listed in `<operator_decisions>`, a
+   dropped criterion, a new dependency, a different behaviour), stop the loop and
+   put that to the operator before implementing. When the operator answers a
+   question, append an "Operator answers (date)" section to the step's plan before
+   implementing, so that the implementer and the verifier see the decision.
+2. **Implement.** Dispatch `step-loop:implementer` with the step number and the
+   plan's path. If it stops because the plan is wrong, send its findings back to a
+   `step-loop:planner` to revise the plan, then implement again. If you add scope of
+   your own, have the implementer record it in the plan under "Orchestrator
+   additions" so the verifier knows it was approved.
+3. **Verify.** Record a fingerprint of the working tree, then dispatch
+   `step-loop:verifier` with the step number and the plan's path. Do not pass it the
+   implementer's reply or your own view of the work. When it returns, take the
+   fingerprint again; if it changed, the read-only verifier changed something, and
+   that is a failed round whatever its verdict says.
+
+   Define this function exactly as written and call it as `fp`, or as
+   `fp <path>...` with the paths in `<fingerprint_ignored_paths>`:
+
+       fp() ( set -o pipefail
+         each() { while IFS= read -r -d '' p; do
+             if [ -L "$p" ]; then t=$(readlink "$p") || exit 1
+               printf 'link %s\0%s\0' "$p" "$t"
+             elif [ -f "$p" ]; then h=$(git hash-object -- "$p") || exit 1
+               printf 'file %s\0%s\0' "$p" "$h"
+             elif [ -d "$p" ]; then printf 'dir %s\0' "$p"
+             else exit 1; fi
+           done; }
+         all() { git status --porcelain=v1 -uall -z && git diff HEAD --binary &&
+           git ls-files -o --exclude-standard -z | each &&
+           if [ $# -gt 0 ]; then
+             git ls-files -o -i --exclude-standard -z -- "$@" | each; fi; }
+         s=$(all "$@" | git hash-object --stdin) && echo "$s" || echo unknown )
+
+   It fails closed: if any part of it fails (a file it cannot read, a path that
+   vanishes while it runs), it prints `unknown`. An `unknown` fingerprint before
+   the verifier stops the loop; tell the operator what `fp` could not read. An
+   `unknown` fingerprint after the verifier fails the round, like a changed one.
+   Ignored files are outside the fingerprint unless `<fingerprint_ignored_paths>`
+   names them, because the gate usually writes some (logs, caches) and the
+   verifier runs the gate.
+
+4. **On `VERDICT: FAIL`,** send the blocking findings to the implementer, by
+   continuing the same agent if it is still addressable, otherwise to a new one,
+   then verify again with a fresh verifier. After four failed rounds, stop the loop
+   and bring the findings to the operator.
+5. **On `VERDICT: PASS`:**
+   - Read the diff once yourself for two things only: documentation the step should
+     have updated and did not (`<docs_that_move>`, a file `<regenerate>` produces
+     left stale), and tests narrowed to suit the code. Send anything you find back
+     through step 4; do not fix it yourself.
+   - Set the step to `done` in the status table.
+   - Append one line to `COUNT.jsonl` for the step (format in `PLAN.md`,
+     "The count"): the rounds, each round's verdict, the stops and their reasons,
+     how many items went to the operator, the start and finish times, and the
+     tokens each worker used where the runtime reports them, otherwise `null`.
+   - Commit everything as one commit titled `<commit_title>`, filled from the
+     status table. If `<issue_trailer>` is set, end the commit body with it, filled
+     in; where `PLAN.md` says which step closes which issue, follow `PLAN.md`.
+   - Push the step branch (`git push origin step-NN-<slug>:step-NN-<slug>`) and
+     open a pull request: `gh pr create -R "$REPO" --base <integration_branch>
+     --head step-NN-<slug> --title "<pr_title>"`, with the verifier's report as the
+     body.
+   - **Wait for CI** on the pushed commit, unless `ci: none`. Poll
+     `gh run list -R "$REPO" --commit <sha>` until runs appear, for at most five
+     minutes. If none appear, stop and tell the operator that no workflow ran for
+     the commit; do not merge. Then wait for every run, not only one:
+     `gh run watch -R "$REPO" <id> --exit-status` for each.
+   - If any run fails, stop the loop, leave the pull request open, and bring the
+     failure to the operator. Do not start the next step on a red build. If the fix
+     belongs to this step, it goes in as a second commit on the pull request.
+   - On green (or with `ci: none`, on the verifier's PASS), check out
+     `<integration_branch>` first, then merge:
+     `gh pr merge -R "$REPO" <number> --squash --delete-branch`. (Run from the
+     pull request's own branch, `--delete-branch` switches the checkout to the
+     repository's default branch, which is usually `<protected_branch>`.) Then
+     fast-forward `<integration_branch>` from `origin`
+     (`git pull --ff-only origin <integration_branch>`). If that is not a
+     fast-forward, stop and ask.
+6. **Report and continue.** Give the operator a short report for the step: the
+   verdict, the pull request, the CI result, the verifier's notes, the leftover
+   processes you stopped, and the unverified, faked and real-probed items. Then,
+   unless `--one` was given, move on to the next step: the first `todo` row in the
+   status table whose dependencies are all `done`. Stop when no such step remains.
+
+## When to stop
+
+Stop the loop early for anything that needs the operator: a decision from the planner
+that changes an operator decision, four failed verify rounds, a red or absent CI
+run, a host action, a model's refusal, a change to `STEP-LOOP.md` during the run, a
+step that cannot be verified without something this machine lacks and the plan does
+not cover, or the operator asking to stop. When the loop ends, say why it ended and
+which steps are now unblocked.
+
+**Unattended running.** Only if the operator says in this session that they are
+away: for a planner's question that is not on the stop list above, take the
+planner's recommended option, and log the question, the options and the choice in
+`<unattended_log><date>.md` (the directory is gitignored) for the operator's review.
+Everything on the stop list still stops.
+
+Nothing in this loop can prove behaviour against things this machine does not have.
+`STEP-LOOP.md`'s "Platform caveats" name them for this repository. Items a verifier
+lists as unverified for that reason do not block a step. Carry them in each step's
+report and in the pull request, so that the operator can check them before promoting
+`<integration_branch>` to `<protected_branch>`.

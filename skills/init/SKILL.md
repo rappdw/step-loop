@@ -1,0 +1,286 @@
+---
+name: init
+description: Set up the step-loop build loop in this repository. Inspects the repository, asks the operator what it cannot work out, and writes STEP-LOOP.md (the loop's per-repository settings) plus a PLAN.md skeleton, COUNT.jsonl and steps/ if they are missing. Run once per repository, or again to revise the settings.
+argument-hint: "[--revise]"
+disable-model-invocation: true
+---
+
+You are setting up the step-loop build loop (`/step-loop:step`) in this repository.
+The loop itself lives in the plugin; what you write here is this repository's
+settings and the files the loop reads. Do the four parts below in order. Do not
+start building the project itself, and do not commit or push anything.
+
+Two rules hold throughout:
+
+- **Write nothing under `.claude/`, `.github/` or `.git/`.** Some sandboxes mount
+  them read-only, and the loop never changes them. Anything that belongs there is a
+  host action you hand to the operator in Part 4.
+- **Never overwrite an existing file without the operator's say-so.** If
+  `STEP-LOOP.md` exists, this is a revision: show the operator what you would change
+  and write only what they accept. If `PLAN.md` exists, never rewrite it; at most add
+  a missing section the operator agrees to.
+
+## Part 1. Inspect the repository
+
+Work out as much as you can before asking. Read; do not run anything that writes,
+and do not run the test suite yet. Note, for each value, where you found it.
+
+- **The repository:** `git rev-parse --show-toplevel` (work from there),
+  `git remote get-url origin`, `gh repo view` if `gh` is authenticated, the default
+  branch, and the local and remote branches (`git branch -a`). A branch named
+  `build`, `develop`, `integration` or `next` beside `main` or `master` is a likely
+  integration branch.
+- **The gate:** the single command that runs every test. Look at, in this order: a
+  rules file (`CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`) that names one; a
+  `Makefile` target `check` or `test`; `package.json` `scripts.test`;
+  `pyproject.toml`, `tox.ini`, `noxfile.py`; `go.mod` (`go test ./...`);
+  `Cargo.toml` (`cargo test`); a `test/` or `scripts/` runner; and the `run:` steps
+  of the CI workflows. Prefer what CI runs. A focused form (one file, one section,
+  `-k`) goes in `focused_test`.
+- **CI:** `.github/workflows/*.yml` (and other CI files). Whether a workflow runs on
+  pull requests to the integration branch. If none does, CI on step pull requests
+  needs a workflow change, which is a host action.
+- **Rules and documents:** the rules file; specification, design and user-guide
+  documents a behaviour change must update (`docs_that_move`); generated files and
+  the scripts that regenerate them (`regenerate`); where the operator's decisions
+  live besides `PLAN.md` (decision records, named sections of the rules file:
+  `operator_decisions`).
+- **An existing loop.** If `.claude/skills/step/SKILL.md` or
+  `.claude/agents/step-*.md` exist, this repository ran the loop from the gist that
+  this plugin replaces. Read them closely: they are the best source for every value
+  in `STEP-LOOP.md`. Repository facts written into them (the gate command, branch
+  names, read-only paths, sandbox rules, platform caveats, title formats, a process
+  limit, the suite's last lines) move into `STEP-LOOP.md`; generic loop text stays
+  in the plugin. Their removal is a host action (Part 4).
+- **An existing `PLAN.md`.** Its status table (and whether it has an Issue column),
+  its Decisions table, a "Loop settings" table (its values move into
+  `STEP-LOOP.md`), "The count", and its conventions for every step. A
+  `COUNT.jsonl` beside it.
+- **The machine.** What this machine cannot write in the repository
+  (`test -w .claude`, `test -w .github`, `test -w .git/config`), a process limit
+  (`cat /sys/fs/cgroup/pids.max` on Linux), whether this is a container or
+  sandbox, and the platform (`uname -s`). Read-only parts of the checkout and a
+  process limit become sandbox rules; a platform the project also supports but this
+  machine is not becomes a platform caveat.
+
+## Part 2. Ask the operator
+
+Ask in two passes, and never put more than one question in a single question-tool
+call: some sandboxes refuse a call that carries several, and operators decide better
+one thing at a time.
+
+**First, one list to confirm.** In a plain message (not a question tool), list every
+value you propose for `STEP-LOOP.md`, each with where you found it or "no source:
+my guess". Ask the operator to confirm the list or correct any line, and wait for
+the answer. The list covers at least:
+
+- the gate command, and a focused form if there is one;
+- whether each step has an issue in this repository's tracker (yes if the existing
+  loop or `PLAN.md` uses issues), the commit and pull request title formats, and
+  with issues the trailer that closes one (`Fixes #<issue>`);
+- the rules file, the documents that move with the code, the regenerate scripts,
+  and where operator decisions live besides `PLAN.md`'s Decisions table;
+- sandbox rules: commands that must never run here, how many test suites may run
+  at once, a process limit, anything that has broken a session on this machine;
+- platform caveats: what this machine cannot prove (another OS, a real service, a
+  real login), to carry as unverified in every step's report;
+- the models for the three agents (`opus`, `sonnet`, `opus` unless told otherwise).
+
+**Then the real decisions, one at a time.** Ask each of these separately, after the
+list, with your proposed answer and its source, and wait for each answer before the
+next. Skip one only if the operator already settled it in their answer to the list.
+
+1. The integration branch (proposed: `build`, or the branch you found) and the
+   protected branch (proposed: `main`). The loop merges into the first and never
+   touches the second.
+2. CI: `required` (merge only on green; proposed when CI exists) or `none` (merge
+   on the verifier's verdict alone).
+3. Paths a step must never edit, beyond `.claude/` and `STEP-LOOP.md`, which are
+   always read-only (proposed: `.github/`, plus whatever this machine cannot write).
+
+If the repository has no `PLAN.md`, ask afterwards, again one question at a time,
+what the project is in two or three sentences, and which decisions about it are the
+operator's alone, to seed the Decisions table.
+
+## Part 3. Write the files
+
+### `STEP-LOOP.md`, at the repository root
+
+Use this form. Keep every key; write `[]`, `""` or `null` where a value does not
+apply. Replace each example value with the operator's answer. Leave angle-bracket
+forms such as `<NN>`, `<Title>` and `<issue>` as they are: the loop fills them in.
+Write nothing specific to another repository.
+
+````markdown
+---
+# step-loop settings for this repository. This is the operator's file: no step,
+# and no agent of the loop, edits it. /step-loop:step stops if it changes during a run.
+step_loop: 1
+gate: "make check"
+focused_test: ""                 # e.g. "pytest <files>"; "" if none
+integration_branch: build
+protected_branch: main
+ci: required                     # required | none
+issues: false                    # true: each step names an issue in PLAN.md
+commit_title: "step <NN>: <Title>"
+pr_title: "step <NN>: <Title>"
+issue_trailer: ""                # e.g. "Fixes #<issue>"; "" if none
+read_only_paths:                 # never edited by a step; .claude/ and STEP-LOOP.md always are
+  - .github/
+rules_file: CLAUDE.md
+docs_that_move: []               # documents a change of behaviour must update
+regenerate: []                   # scripts that regenerate generated files
+operator_decisions: []           # besides PLAN.md's Decisions table
+process_limit: null              # e.g. 512, if this machine has one
+suite_end_markers: []            # the lines the gate prints when it ends normally
+models:
+  planner: opus
+  implementer: sonnet
+  verifier: opus
+fingerprint_ignored_paths: []    # gitignored paths the verifier must not change either
+unattended_log: .step-decisions/
+---
+
+# Step loop: settings for this repository
+
+These settings are read by the `step-loop` plugin's `/step-loop:step` skill and its
+planner, implementer and verifier. They can add rules to the loop, never loosen it.
+
+## Sandbox rules
+
+None.
+
+## Platform caveats
+
+None. Everything the gate checks can be shown on this machine.
+
+## Notes
+
+None.
+````
+
+Sandbox rules and platform caveats are short bullets, each stating the rule and,
+where it is not obvious, why. Host commands the operator needs for a known sandbox
+problem (a checkout that fails on a read-only file, say) go under "Sandbox rules"
+with the exact command.
+
+### `PLAN.md`, only if the repository has none
+
+````markdown
+# <Project name>: build plan
+
+The plan `/step-loop:step` runs. Each step below is a brief: what must be true when
+the step is done. How to build it is the planner's job, written to
+`steps/NN-<slug>.md`. The loop's settings are in `STEP-LOOP.md`.
+
+## Status
+
+| Step | Title | Depends on | Status |
+|---|---|---|---|
+| 01 | <Title of the first step> | — | todo |
+
+Status is `todo` or `done`. A step inserted later takes a letter suffix (`07a`) so
+existing numbers never move. Only the operator adds a row.
+
+## Decisions
+
+The operator's decisions for this plan. No agent changes a row. A row marked
+`ASSUMED` was proposed by an agent and is not yet confirmed; no step starts while
+one remains. The operator confirms a row by replacing `ASSUMED` with
+`DECIDED <date>`.
+
+| Id | Decision | Status |
+|---|---|---|
+| D1 | <a decision the operator named> | ASSUMED |
+
+## The count
+
+The orchestrator appends one line to `COUNT.jsonl` in each step's commit:
+
+    {"step": "01", "title": "<Title>", "rounds": 1, "verdicts": ["PASS"],
+     "stops": [], "human_items": 0, "started": "<UTC time>", "finished": "<UTC time>",
+     "tokens": {"planner": null, "implementer": null, "verifier": null}}
+
+It is written on one line. `rounds` counts verify rounds. `stops` lists each stop
+with its reason. `human_items` counts what went to the operator. A token count the
+runtime does not report is `null`.
+
+## Conventions for every step
+
+- **The gate is the `gate` in `STEP-LOOP.md`** and it must pass with nothing
+  loosened: no skipped, deleted or weakened test, and no existing test edited
+  unless the brief names it. One test suite at a time.
+- **Every acceptance criterion has a check that would fail if the behaviour were
+  removed.** Assert the property, not the presence of a mechanism. A check that
+  only exercises a fake proves nothing.
+- **Mutation-test the guard, on a copy** in a scratch directory, never in this
+  checkout.
+- **Faked and real are stated.** Each step's plan says, for each criterion, whether
+  its proof is against a fake or the real thing.
+- **Stay inside the step.** Leave later steps' work alone even when it would be
+  easy to do now.
+- **Documentation moves with the code.** A change a user can see updates the
+  document that describes it.
+
+---
+
+## Step 01: <Title of the first step>
+
+**Goal.** <What is true when the step is done, in one sentence.>
+
+**Build.** <The files or parts the step adds.>
+
+**Acceptance.**
+- <A criterion that a check can prove.>
+````
+
+With `issues: true`, add an `Issue` column after `Title` in the status table, and
+name the issue in each step's heading. Put every decision the operator named in
+Part 2 in the Decisions table, each one `ASSUMED`, however sure the answer sounded:
+the operator confirms rows, you do not. Do not invent steps; leave the one
+placeholder step for the operator to replace.
+
+If `PLAN.md` exists but lacks a status table, a Decisions table or "The count", say
+which, and add the missing section from the skeleton only if the operator agrees. If
+it has a "Loop settings" table, tell the operator that `STEP-LOOP.md` now holds those
+values and that the table should go, or be kept identical to it.
+
+### The rest, each only if missing
+
+- `COUNT.jsonl`: an empty file.
+- `steps/.gitkeep`: an empty file, so that the directory exists.
+- `.gitignore`: a line with `unattended_log` (`.step-decisions/` by default). The
+  orchestrator's log of choices made while the operator is away goes there, and it
+  is never committed.
+
+## Part 4. Check, then hand over
+
+1. Show the operator `STEP-LOOP.md` as written, and `git status`. Do not commit and
+   do not push.
+2. Check `STEP-LOOP.md` once more for text that belongs to some other repository,
+   and for a rule that would loosen the loop (`/step-loop:step` ignores those).
+3. Tell the operator what is left for them, in this order:
+   - Read `STEP-LOOP.md` and correct anything wrong.
+   - Confirm each `ASSUMED` row of the Decisions table, or change it.
+   - Host actions, each with the exact commands: removing a gist-era loop
+     (`.claude/skills/step/`, `.claude/agents/step-planner.md`,
+     `step-implementer.md`, `step-verifier.md`), which would otherwise sit beside
+     the plugin; a CI workflow that runs on pull requests to the integration
+     branch, if none does; anything else this machine could not write.
+   - Commit `STEP-LOOP.md` (and the other new files) to the integration branch and
+     push it. The loop refuses to start while `STEP-LOOP.md` is uncommitted.
+   - Start a new session and type `/step-loop:step`, or `/step-loop:step NN --one`.
+4. Tell the operator how the loop behaves, so that nothing surprises them:
+   - It stops and asks on a change to an operator decision, four failed verify
+     rounds, a red or missing CI run, a host action, a model's refusal, or a change
+     to `STEP-LOOP.md` during a run.
+   - It never touches the protected branch. The operator promotes the integration
+     branch to it, when they choose.
+   - If the operator says they are away, it takes the planner's recommended option
+     on questions that are not on the stop list, and logs each one under
+     `unattended_log` for review.
+   - The verifier has no file-editing tools, and the orchestrator fingerprints the
+     working tree around it: a write it makes through the shell is caught and fails
+     the round, and a fingerprint it cannot take (an unreadable file, say) counts
+     as a change. Gitignored files are outside the fingerprint unless
+     `fingerprint_ignored_paths` names them.

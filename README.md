@@ -1,1 +1,165 @@
 # step-loop
+
+A Claude Code plugin that takes a project from a written plan to merged code, one
+step at a time. Each step of `PLAN.md` goes through three agents with separate
+contexts: a **planner**, an **implementer** and a **read-only verifier**. A step that
+passes is committed, opened as a pull request against an integration branch, and
+merged once CI is green; then the loop moves on to the next step. The operator
+decides what is built, confirms the decisions the loop runs on, and alone moves the
+protected branch.
+
+The loop merges pull requests, so it is opt-in: install it in a repository on
+purpose, and run `/step-loop:init` there before the first `/step-loop:step`.
+
+## Install
+
+From the `sandy-plugins` marketplace:
+
+```
+/plugin install step-loop@sandy-plugins
+```
+
+Then, in the repository:
+
+```
+/step-loop:init                 # inspect, ask, write STEP-LOOP.md (+ PLAN.md skeleton)
+/step-loop:step                 # run the next ready step, then the one after
+/step-loop:step 06 --one        # run step 06 only
+```
+
+Both skills run only when you type them; Claude does not start them on its own.
+
+## What is in it
+
+| Component | Name | Role |
+|---|---|---|
+| Skill | `/step-loop:step` | The orchestrator. Dispatches the three agents, fingerprints the tree around the verifier, sweeps leftover processes, commits, opens the pull request, waits for CI, merges. Never plans, implements or verifies itself. |
+| Skill | `/step-loop:init` | Inspects the repository, asks what it cannot work out, writes `STEP-LOOP.md`, and a `PLAN.md` skeleton, `COUNT.jsonl` and `steps/` if missing. |
+| Agent | `step-loop:planner` | Writes `steps/NN-<slug>.md`. Changes nothing else. |
+| Agent | `step-loop:implementer` | Builds the plan, runs the gate to green. Does not commit. |
+| Agent | `step-loop:verifier` | Judges the working tree against the plan and the criteria. No file-editing tools. |
+
+## Per-repository settings: `STEP-LOOP.md`
+
+Everything specific to a repository lives in one file at its root, written by
+`/step-loop:init` and owned by the operator. The skill and the agents read it; none
+of them writes it.
+
+| Key | Meaning |
+|---|---|
+| `gate` | The command that runs every test. Must pass before the run and after every step. |
+| `focused_test` | Optional narrower form, used while working and for mutation probes. |
+| `integration_branch` | Where steps are merged (e.g. `build`). |
+| `protected_branch` | Never touched by the loop (e.g. `main`). |
+| `ci` | `required` (merge only when every run for the head commit passed) or `none`. |
+| `issues` | `true` if each step names an issue in the tracker. |
+| `commit_title`, `pr_title`, `issue_trailer` | Title formats and the closing trailer, with `<NN>`, `<Title>`, `<issue>` filled in by the loop. |
+| `read_only_paths` | Paths no step edits. `.claude/` and `STEP-LOOP.md` always are. A change there ships as a patch file for the operator (a host action). |
+| `rules_file` | The repository's rules (default `CLAUDE.md`). |
+| `docs_that_move`, `regenerate` | Documents a behaviour change must update; scripts that regenerate generated files. |
+| `operator_decisions` | Where operator decisions live besides `PLAN.md`'s Decisions table. |
+| `process_limit`, `suite_end_markers` | Facts the Processes rules quote. Waiting is always on a process's exit, never on a line of output. |
+| `models` | Per-agent model, passed at dispatch (defaults: opus, sonnet, opus). |
+| `fingerprint_ignored_paths` | Gitignored paths to include in the verifier's fingerprint (opt-in). |
+| `unattended_log` | Where choices made while the operator is away are logged (gitignored). |
+
+The prose sections, **Sandbox rules**, **Platform caveats** and **Notes**, carry the
+rest: commands never to run on this machine, what it cannot prove (carried as
+unverified in every report), host commands for known problems. A worked example is
+[`examples/sandy.STEP-LOOP.md`](examples/sandy.STEP-LOOP.md).
+
+**Why the repository root.** Some sandboxes mount `.claude/` read-only, so a file
+there could not be written by `/step-loop:init` inside them, and the loop's own
+"never touch `.claude/`" rule would stand in the operator's way. At the root it is an
+ordinary committed file the operator edits like any other. It is protected three
+ways, all built into the plugin rather than into the file: the skill and the agents
+treat it as read-only; the orchestrator records its hash when the run starts and
+stops the loop if it changes after any worker; and the verifier blocks a diff that
+touches it. The loop refuses to start while it is uncommitted. Settings can add rules
+to the loop, never loosen it.
+
+## What the loop guarantees
+
+- Three separate contexts; the orchestrator never plans, implements or verifies.
+- The verifier gets no implementer reply and no orchestrator opinion.
+- No step starts while a row of `PLAN.md`'s Decisions table says `ASSUMED`.
+- It stops and asks on: a changed operator decision, four failed verify rounds, a
+  red or missing CI run, a host action, a model's refusal, a change to
+  `STEP-LOOP.md` during the run.
+- Never force-push, never amend a pushed commit, never merge on non-green checks,
+  never touch the protected branch, publish nothing outward.
+- Workers run in the foreground, stop what they start, and say so; the orchestrator
+  sweeps leftover processes after every worker, and the verifier reports any it
+  finds.
+
+### How read-only the verifier is
+
+**Writes are detected, not prevented.** The verifier has no `Edit`, `Write`,
+`NotebookEdit` or `Agent` tool. It keeps `Bash`, because it must run the gate and
+its probes, and a shell can write. So the orchestrator fingerprints the working tree
+before and after it. The function, `fp` in `skills/step/SKILL.md`, uses only git and
+bash. It hashes `git status`, `git diff HEAD --binary`, and each untracked, not
+ignored path: a file by its content, a symlink by its target, a nested repository by
+its name.
+
+Any change to tracked files, the index or untracked (not ignored) files fails the
+round, whatever the verdict. It fails closed: if any part of it fails (a file it
+cannot read, a path that vanishes while it runs), it prints `unknown`, which stops
+the loop before the verifier and fails the round after it. Its limits: gitignored
+files are left out by default, because gates write them (logs, caches); name paths
+in `fingerprint_ignored_paths` to include them. Writes outside the checkout, and
+inside a nested repository, are not seen.
+
+A plugin agent cannot carry its own hooks, and a hook that guessed whether a shell
+command writes would be a blocklist over shell syntax, so there is no such guard.
+
+## Upgrading and versions
+
+A fix to the loop is a new plugin version: `.claude-plugin/plugin.json`'s `version`
+and a `vX.Y.Z` tag move together. Marketplace entries currently track this
+repository's default branch, so `main` is the release channel: work happens on
+branches, and `main` moves only for a release.
+
+## Moving from the gist
+
+Repositories set up from the `step-loop-bootstrap-prompt.md` gist have the loop in
+`.claude/skills/step/` and `.claude/agents/step-*.md`. To move:
+
+1. Install the plugin and run `/step-loop:init`. It reads the old files and carries
+   their repository facts into `STEP-LOOP.md`.
+2. Remove the old files (on the host, if `.claude/` is read-only where the loop
+   runs), so the two do not sit side by side.
+3. Commit `STEP-LOOP.md` to the integration branch. If `PLAN.md` has a "Loop
+   settings" table, `STEP-LOOP.md` now holds those values.
+4. Update the rules file's description of the loop: the command is now
+   `/step-loop:step`, and the agents are `step-loop:planner`, `step-loop:implementer`
+   and `step-loop:verifier`.
+
+In a sandy sandbox, `.claude/agents` is a copy taken at launch, so a change to
+agents there needed a relaunch. A plugin's agents come with the plugin, and a loop
+fix arrives as a plugin update.
+
+## Not yet verified
+
+These were not tested at release, because the session that built this release had
+no logged-in Claude Code to run the agents with:
+
+- that a bare `/step` resolves to `/step-loop:step` when no other skill has that
+  name (use the full name until this says otherwise);
+- that the `model` passed at dispatch overrides the agent's own `model`;
+- an end-to-end run, including the verifier trying to write and the fingerprint
+  catching it.
+
+`tests/acceptance.sh` checks the first three with a logged-in `claude`.
+
+## Tests
+
+- `bash tests/fingerprint.sh`: the fingerprint, on a throwaway repository. No model
+  calls; runs on Linux and macOS.
+- `bash tests/acceptance.sh [verifier|model|bare-step]`: needs a logged-in
+  `claude -p`; loads this checkout with `--plugin-dir` in a throwaway repository.
+- `claude plugin validate .`: the manifest and components.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
