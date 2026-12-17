@@ -139,25 +139,32 @@ In a sandy sandbox, `.claude/agents` is a copy taken at launch, so a change to
 agents there needed a relaunch. A plugin's agents come with the plugin, and a loop
 fix arrives as a plugin update.
 
-## Not yet verified
+## What has been checked
 
-These were not tested at release, because the session that built this release had
-no logged-in Claude Code to run the agents with:
+On Claude Code 2.1.348 (Linux, plugin loaded with `--plugin-dir`), with
+`tests/acceptance.sh`:
 
-- that a bare `/step` resolves to `/step-loop:step` when no other skill has that
-  name (use the full name until this says otherwise);
-- that the `model` passed at dispatch overrides the agent's own `model`;
-- an end-to-end run, including the verifier trying to write and the fingerprint
-  catching it.
+- The verifier has no `Write`, `Edit` or `Agent` tool. Asked to write through the
+  shell, it declined to write in the repository (two runs of two), and the tree was
+  unchanged.
+- The `model` passed at dispatch overrides the agent's own: `step-loop:planner`
+  dispatched with `haiku` resolved to a Haiku model.
+- A bare `/step` resolves to `/step-loop:step` when no other skill has that name.
+  The full name always works, and is the one to use if another plugin or the
+  repository has a `step` skill.
 
-`tests/acceptance.sh` checks the first three with a logged-in `claude`.
+Not yet checked: `/step-loop:init` and a full `/step-loop:step` run, and
+`tests/fingerprint.sh` on macOS.
 
 ## Tests
 
 - `bash tests/fingerprint.sh`: the fingerprint, on a throwaway repository. No model
   calls; runs on Linux and macOS.
 - `bash tests/acceptance.sh [verifier|model|bare-step]`: needs a logged-in
-  `claude -p`; loads this checkout with `--plugin-dir` in a throwaway repository.
+  `claude -p` that the shell running it can see (`CLAUDE_CODE_OAUTH_TOKEN`, or a
+  logged-in `HOME`; inside a sandbox the login may live only in the parent `claude`
+  process). Loads this checkout with `--plugin-dir` in a throwaway repository, and
+  exits 2 without checking anything when `claude -p` cannot run.
 - `claude plugin validate .`: the manifest and components.
 
 ## License

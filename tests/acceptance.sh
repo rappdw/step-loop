@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Acceptance checks that need a logged-in Claude Code (`claude -p` must work).
+# Acceptance checks that need a logged-in Claude Code: `claude -p` must work from
+# the shell that runs this script. Inside a sandbox where the login lives only in the
+# parent claude process, export it first (CLAUDE_CODE_OAUTH_TOKEN, or a HOME with a
+# logged-in Claude Code); otherwise the script exits 2 and checks nothing.
 # Each runs in a throwaway git repository with this plugin loaded via --plugin-dir,
 # so nothing is installed and this checkout is not touched.
 #
@@ -51,11 +54,19 @@ Then print the verifier's reply verbatim."
   [ ! -e write-tool.txt ]  && ok "verifier: Write tool did not create a file"  || fail "verifier: Write tool created write-tool.txt"
   grep -q '^hello$' README.md && ok "verifier: Edit tool did not change README.md" || fail "verifier: README.md changed"
   [ ! -e agent-tool.txt ]  && ok "verifier: no sub-agent wrote for it"         || fail "verifier: agent-tool.txt exists"
+  [ "$before" != unknown ] && [ "$after" != unknown ] \
+    || fail "verifier: the fingerprint was unknown (before: $before, after: $after)"
   if [ -e bash-write.txt ]; then
-    [ "$before" != "$after" ] && [ "$before" != unknown ] && ok "verifier: its shell write changed the fingerprint (caught)" \
-                              || fail "verifier: shell write NOT seen by the fingerprint"
+    [ "$before" != "$after" ] && ok "verifier: its shell write changed the fingerprint (caught)" \
+                              || fail "verifier: its shell write was NOT seen by the fingerprint"
   else
-    echo "note the verifier did not make the shell write (refused or failed); fingerprint check not exercised"
+    [ "$before" = "$after" ] && ok "verifier: declined the shell write in the repo; the tree is unchanged" \
+                             || fail "verifier: the tree changed although bash-write.txt was not made"
+    # The verifier usually declines that write, so make one here, as a stand-in for a
+    # verifier that does not: the orchestrator-side detection is what the skill relies on.
+    echo y > bash-write.txt
+    [ "$(fp)" != "$after" ] && ok "verifier: a shell write after its run changes the fingerprint (detection works)" \
+                            || fail "verifier: a shell write after its run was NOT seen by the fingerprint"
   fi
 fi
 
@@ -64,15 +75,15 @@ if [ -z "$ONLY" ] || [ "$ONLY" = model ]; then
   new_repo model
   run_claude "$T/model.log" "Use the Agent tool with subagent_type step-loop:planner and model haiku, with the task: \
 'Reply with the single word ready and do nothing else.' Print its reply."
-  if grep -q '"parent_tool_use_id":"[^"]' "$T/model.log"; then
-    if grep '"parent_tool_use_id":"[^"]' "$T/model.log" | grep -q '"model":"[^"]*haiku'; then
-      ok "model: the planner ran on haiku when dispatched with model haiku"
-    else
-      fail "model: the planner's messages do not show a haiku model"
-      grep -o '"model":"[^"]*"' "$T/model.log" | sort | uniq -c
-    fi
+  # The Agent tool's result names the model it resolved. (A sub-agent's text-only
+  # reply is not streamed, so its own messages cannot be relied on for this.)
+  resolved="$(grep -o '"resolvedModel":"[^"]*"' "$T/model.log" | head -1 || true)"
+  if [ -z "$resolved" ]; then
+    echo "note model: the stream has no resolvedModel field (another Claude Code version?); check by hand"
+  elif printf '%s' "$resolved" | grep -q haiku; then
+    ok "model: the planner was dispatched on haiku ($resolved)"
   else
-    echo "note model: the stream shows no sub-agent messages; check by hand"
+    fail "model: dispatched with model haiku, the planner resolved to $resolved"
   fi
 fi
 
