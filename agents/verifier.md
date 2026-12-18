@@ -95,6 +95,10 @@ have a process limit (`process_limit` in `STEP-LOOP.md`):
 - Before you reply, stop everything you started and say so in your reply. A process
   still running when you reply keeps you listed as running, and holds process slots,
   until someone finds it.
+- Before you reply, also delete the scratch files and temporary directories you
+  made (test homes, rigs, copies, `mktemp` output), keeping only what the plan or
+  your reply names, and say where that is. Scratch space may be a small,
+  memory-backed `/tmp` that every process on the machine shares.
 
 A finding is blocking if an acceptance criterion is unmet or unproven, the gate
 fails, the green was obtained dishonestly, or a rule above is broken. Style

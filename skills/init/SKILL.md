@@ -213,7 +213,8 @@ The orchestrator appends one line to `COUNT.jsonl` in each step's commit:
      "tokens": {"planner": null, "implementer": null, "verifier": null}}
 
 It is written on one line. `rounds` counts verify rounds. `stops` lists each stop
-with its reason. `human_items` counts what went to the operator. A token count the
+with its reason. `human_items` counts what went to the operator. `tokens` sums each
+role's dispatches across rounds (two verifier rounds add up). A token count the
 runtime does not report is `null`.
 
 ## Conventions for every step

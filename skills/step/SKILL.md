@@ -65,8 +65,11 @@ agent's own default; `fingerprint_ignored_paths: []`;
   `steps/NN-<slug>.<name>.patch`, stops with the pull request open, and gives the
   operator the exact commands to apply and push it (a "host action").
 - **One checkout.** Every worker works in this checkout, on the step's branch, one
-  after another. Do not create git worktrees and do not dispatch a worker with
-  worktree isolation or in the background.
+  after another. Do not create git worktrees or dispatch a worker with worktree
+  isolation. While a worker runs, do nothing in the checkout: some runtimes run
+  every dispatch in the background and notify when it ends, and that is fine as
+  long as you wait for that notice before touching the tree or starting the next
+  worker.
 - **Push without upstream tracking:** `git push origin <branch>:<branch>`. Do not
   pass `-u`; it writes `.git/config`, which some sandboxes mount read-only.
 - Follow this session's own rules for commit attribution lines.
@@ -84,7 +87,7 @@ agent's own default; `fingerprint_ignored_paths: []`;
    the local branch to it; if that is not a fast-forward, stop and ask. If the
    checkout fails on a file this machine cannot write, stop and give the operator
    the host command that fixes it (`STEP-LOOP.md`'s sandbox rules may name it).
-4. `gh auth status` succeeds and `gh repo view -R "$REPO"` works. If not, stop and
+4. `gh auth status` succeeds and `gh repo view "$REPO"` works (the repository is positional here; `gh repo view` has no `-R`). If not, stop and
    tell the operator what to set up.
 5. `<gate>` passes on `<integration_branch>`. If it does not, stop: the loop does
    not start on a red baseline. Report the failing checks.
@@ -94,7 +97,7 @@ agent's own default; `fingerprint_ignored_paths: []`;
 
 ## After every worker returns
 
-Do both of these after each planner, implementer and verifier, before anything else:
+Do these after each planner, implementer and verifier, before anything else:
 
 - **Leftover processes.** List the processes the worker left behind: anything
   started during its run that is still alive under this session
@@ -102,6 +105,12 @@ Do both of these after each planner, implementer and verifier, before anything e
   session's `claude` process). Stop them (`kill`, then `kill -KILL` if one
   survives) and note each in the step's report. A worker that leaves processes
   running has not finished cleanly, even if its verdict is PASS.
+- **Scratch space.** `df -h` on the filesystem that holds the session's scratch
+  and temporary files (`/tmp` and `$TMPDIR` if set), next to the process listing.
+  If the worker left large scratch files or temporary directories, note them in
+  the step's report; delete them only once anything the plan or report names has
+  been saved under `steps/`. If a small or memory-backed filesystem is more than
+  about three quarters full, clean up before the next worker.
 - **The settings file.** `git hash-object STEP-LOOP.md` still gives the hash
   recorded for the run. If it does not, a worker changed the operator's file: stop
   the loop and tell the operator. Do not restore it yourself.
@@ -180,14 +189,16 @@ the title. Note the time the step started.
    - Append one line to `COUNT.jsonl` for the step (format in `PLAN.md`,
      "The count"): the rounds, each round's verdict, the stops and their reasons,
      how many items went to the operator, the start and finish times, and the
-     tokens each worker used where the runtime reports them, otherwise `null`.
+     tokens each worker used where the runtime reports them, summed per role across
+     every dispatch and round (two verifier rounds add up), otherwise `null`.
    - Commit everything as one commit titled `<commit_title>`, filled from the
      status table. If `<issue_trailer>` is set, end the commit body with it, filled
      in; where `PLAN.md` says which step closes which issue, follow `PLAN.md`.
    - Push the step branch (`git push origin step-NN-<slug>:step-NN-<slug>`) and
      open a pull request: `gh pr create -R "$REPO" --base <integration_branch>
-     --head step-NN-<slug> --title "<pr_title>"`, with the verifier's report as the
-     body.
+     --head step-NN-<slug> --title "<pr_title>"`, with a summary of the verifier's
+     report as the body: its verdict, the checks and what it found. Edit out
+     anything the runtime wrapped around its reply.
    - **Wait for CI** on the pushed commit, unless `ci: none`. Poll
      `gh run list -R "$REPO" --commit <sha>` until runs appear, for at most five
      minutes. If none appear, stop and tell the operator that no workflow ran for
