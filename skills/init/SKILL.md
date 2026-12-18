@@ -22,12 +22,16 @@ Two rules hold throughout:
 
 ## Part 1. Inspect the repository
 
-Work out as much as you can before asking. Read; do not run anything that writes,
+Work out as much as you can before asking. Read; do not run anything that writes (beyond `git fetch` and the scratch-file probe below),
 and do not run the test suite yet. Note, for each value, where you found it.
 
 - **The repository:** `git rev-parse --show-toplevel` (work from there),
   `git remote get-url origin`, `gh repo view` if `gh` is authenticated, the default
-  branch, and the local and remote branches (`git branch -a`). A branch named
+  branch, and the local and remote branches (`git branch -a`). Run `git fetch` and
+  say how far each likely integration branch is behind or ahead of its
+  `origin/` counterpart (`git rev-list --left-right --count <b>...origin/<b>`); a
+  checkout that is behind should be pulled before `/step-loop:step`, and the values
+  below are read from what is checked out. A branch named
   `build`, `develop`, `integration` or `next` beside `main` or `master` is a likely
   integration branch.
 - **The gate:** the single command that runs every test. Look at, in this order: a
@@ -56,9 +60,16 @@ and do not run the test suite yet. Note, for each value, where you found it.
   its Decisions table, a "Loop settings" table (its values move into
   `STEP-LOOP.md`), "The count", and its conventions for every step. A
   `COUNT.jsonl` beside it.
-- **The machine.** What this machine cannot write in the repository
-  (`test -w .claude`, `test -w .github`, `test -w .git/config`), a process limit
-  (`cat /sys/fs/cgroup/pids.max` on Linux), whether this is a container or
+- **The machine.** What this machine cannot write in the repository. A directory
+  can be writable while what is inside it is mounted read-only, so do not test the
+  parent: test each path that is likely protected (`.git/config`, `.git/hooks`,
+  `.gitmodules`, `.github/workflows`, `.claude/settings.json`,
+  `.claude/settings.local.json`) that exists, with `test -w` on the file itself and,
+  for a directory, by creating and removing a scratch file in it
+  (`t=<dir>/.step-loop-probe.$$ && : > "$t" && rm -f "$t"`; an `EROFS` or
+  permission error means read-only). Also a process limit
+  (`cat /sys/fs/cgroup/pids.max` on Linux; in a sandbox it may be set per launch, so
+  prefer a figure the rules file gives and mention the measured one), whether this is a container or
   sandbox, and the platform (`uname -s`). Read-only parts of the checkout and a
   process limit become sandbox rules; a platform the project also supports but this
   machine is not becomes a platform caveat.

@@ -11,6 +11,9 @@ protected branch.
 The loop merges pull requests, so it is opt-in: install it in a repository on
 purpose, and run `/step-loop:init` there before the first `/step-loop:step`.
 
+> The commands are `/step-loop:init` and `/step-loop:step`, with a **colon**.
+> `/step-loop/init` does nothing, and Claude cannot start these skills for you.
+
 ## Install
 
 From the `sandy-plugins` marketplace:

@@ -52,8 +52,8 @@ This machine is a sandy sandbox.
 - Never run `tmux`, `docker`, or `sandy --start`, `--stop` or `--attach`: they share
   the live session's tmux server and kill it. A test that needs them uses the
   suite's stubs.
-- One test suite at a time, and no `xargs -P` fan-out: the sandbox has a 512-process
-  limit. Do not pass the suite a larger `--jobs` than `auto` chooses.
+- One test suite at a time, and no `xargs -P` fan-out: the sandbox has a process
+  limit (512 is the figure to plan for, though a given launch may set a different one). Do not pass the suite a larger `--jobs` than `auto` chooses.
 - `.git/config`, `packed-refs`, `hooks/`, `info/`, `.gitmodules` and
   `.github/workflows/` are read-only here. Push with `git push origin <b>:<b>`
   (`-u` fails on `.git/config`). Do not create git worktrees.
