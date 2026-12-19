@@ -213,7 +213,9 @@ The orchestrator appends one line to `COUNT.jsonl` in each step's commit:
      "tokens": {"planner": null, "implementer": null, "verifier": null}}
 
 It is written on one line. `rounds` counts verify rounds. `stops` lists each stop
-with its reason. `human_items` counts what went to the operator. `tokens` sums each
+with its reason. `human_items` counts everything that went to the operator for the
+step, including stops after the pull request is open (red CI, a host check). A fix
+after red CI is a further verify round and updates this line in its own commit. `tokens` sums each
 role's dispatches across rounds (two verifier rounds add up). A token count the
 runtime does not report is `null`.
 

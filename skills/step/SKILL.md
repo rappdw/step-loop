@@ -188,7 +188,8 @@ the title. Note the time the step started.
    - Set the step to `done` in the status table.
    - Append one line to `COUNT.jsonl` for the step (format in `PLAN.md`,
      "The count"): the rounds, each round's verdict, the stops and their reasons,
-     how many items went to the operator, the start and finish times, and the
+     how many items went to the operator (every one for this step, including those
+     after the pull request is open), the start and finish times, and the
      tokens each worker used where the runtime reports them, summed per role across
      every dispatch and round (two verifier rounds add up), otherwise `null`.
    - Commit everything as one commit titled `<commit_title>`, filled from the
@@ -206,7 +207,12 @@ the title. Note the time the step started.
      `gh run watch -R "$REPO" <id> --exit-status` for each.
    - If any run fails, stop the loop, leave the pull request open, and bring the
      failure to the operator. Do not start the next step on a red build. If the fix
-     belongs to this step, it goes in as a second commit on the pull request.
+     belongs to this step, it goes in as a second commit on the pull request, made
+     the same way as the first: the implementer makes the fix, a fresh verifier
+     round (item 3, with the fingerprint; a FAIL goes through item 4) must PASS
+     before you commit it, and the commit updates the step's `COUNT.jsonl` line
+     (rounds, verdicts, stops, `human_items`, tokens, finish time). Never amend the
+     first commit. Then push and wait for CI again.
    - On green (or with `ci: none`, on the verifier's PASS), check out
      `<integration_branch>` first, then merge:
      `gh pr merge -R "$REPO" <number> --squash --delete-branch`. (Run from the
