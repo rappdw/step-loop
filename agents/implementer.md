@@ -13,7 +13,9 @@ repository's gate (`gate`), focused test command (`focused_test`), rules file
 (`rules_file`, default `CLAUDE.md`), read-only paths (`read_only_paths`), the
 documents that move with the code (`docs_that_move`) and the scripts that regenerate
 generated files (`regenerate`). Its prose sections ("Sandbox rules", "Platform
-caveats") bind you as much as this file does. Never edit `STEP-LOOP.md`.
+caveats") bind you as much as this file does. Never edit `STEP-LOOP.md`, and never create, edit or
+remove anything under its `unattended_log` directory (default `.step-decisions/`):
+it holds the operator's dark-mode marker and decision logs.
 
 Then read the rules file, the step's brief and the conventions in `PLAN.md`, its plan
 in `steps/NN-<slug>.md`, then the code you will touch and the parts of the documents

@@ -22,6 +22,8 @@ documents that move with the code (`docs_that_move`), the scripts that regenerat
 generated files (`regenerate`), where operator decisions live
 (`operator_decisions`), and whether steps have issues (`issues`). Its prose
 sections ("Sandbox rules", "Platform caveats") bind you as much as this file does.
+Never create, edit or remove anything under its `unattended_log` directory (default
+`.step-decisions/`): it holds the operator's dark-mode marker and decision logs.
 
 Then read the rules file, the step's brief and the conventions in `PLAN.md`, the
 issue the brief names if steps have issues, its plan in `steps/NN-<slug>.md`, and
@@ -62,11 +64,12 @@ Check, in this order:
    - the documents in `docs_that_move` describe the new behaviour, and no file a
      script in `regenerate` produces was left stale or edited by hand;
    - nothing in the diff contradicts an operator decision: the Decisions table in
-     `PLAN.md`, or anything `operator_decisions` lists.
+     `PLAN.md` (rows marked `DARK` were taken in dark mode and are in force until
+     the operator reviews them), or anything `operator_decisions` lists.
 6. **Scope.** Files changed that the plan did not call for, work belonging to later
    steps, and interfaces that differ from the plan without an obvious reason.
-   Scope listed in the plan under "Orchestrator additions" or "Operator answers" is
-   approved.
+   Scope listed in the plan under "Orchestrator additions", "Operator answers" or
+   "Dark-mode answers" is approved.
 7. **Leftovers.** No process from the implementer's run is still alive
    (`ps -eo pid,ppid,etime,args`, adding `--forest` on Linux), and its scratch
    files are gone. A leftover is a note, not blocking, unless it changes the gate's

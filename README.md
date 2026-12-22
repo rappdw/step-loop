@@ -11,7 +11,7 @@ protected branch.
 The loop merges pull requests, so it is opt-in: install it in a repository on
 purpose, and run `/step-loop:init` there before the first `/step-loop:step`.
 
-> The commands are `/step-loop:init` and `/step-loop:step`, with a **colon**.
+> The commands are `/step-loop:init`, `/step-loop:step` and `/step-loop:dark`, with a **colon**.
 > `/step-loop/init` does nothing, and Claude cannot start these skills for you.
 
 ## Install
@@ -28,15 +28,18 @@ Then, in the repository:
 /step-loop:init                 # inspect, ask, write STEP-LOOP.md (+ PLAN.md skeleton)
 /step-loop:step                 # run the next ready step, then the one after
 /step-loop:step 06 --one        # run step 06 only
+/step-loop:dark on --until 07:00   # going away: decide, record, park, keep going
+/step-loop:dark off             # back: review what was decided, one at a time
 ```
 
-Both skills run only when you type them; Claude does not start them on its own.
+All three skills run only when you type them; Claude does not start them on its own.
 
 ## What is in it
 
 | Component | Name | Role |
 |---|---|---|
 | Skill | `/step-loop:step` | The orchestrator. Dispatches the three agents, fingerprints the tree around the verifier, sweeps leftover processes, commits, opens the pull request, waits for CI, merges. Never plans, implements or verifies itself. |
+| Skill | `/step-loop:dark` | `on`, `off` or `status`. Dark mode, for when the operator is away; `off` reviews what was decided. |
 | Skill | `/step-loop:init` | Inspects the repository, asks what it cannot work out, writes `STEP-LOOP.md`, and a `PLAN.md` skeleton, `COUNT.jsonl` and `steps/` if missing. |
 | Agent | `step-loop:planner` | Writes `steps/NN-<slug>.md`. Changes nothing else. |
 | Agent | `step-loop:implementer` | Builds the plan, runs the gate to green. Does not commit. |
@@ -64,7 +67,7 @@ of them writes it.
 | `process_limit`, `suite_end_markers` | Facts the Processes rules quote. Waiting is always on a process's exit, never on a line of output. |
 | `models` | Per-agent model, passed at dispatch (defaults: opus, sonnet, opus). |
 | `fingerprint_ignored_paths` | Gitignored paths to include in the verifier's fingerprint (opt-in). |
-| `unattended_log` | Where choices made while the operator is away are logged (gitignored). |
+| `unattended_log` | The gitignored directory for the dark-mode marker and decision logs (default `.step-decisions/`). |
 
 The prose sections, **Sandbox rules**, **Platform caveats** and **Notes**, carry the
 rest: commands never to run on this machine, what it cannot prove (carried as
@@ -85,7 +88,8 @@ to the loop, never loosen it.
 
 - Three separate contexts; the orchestrator never plans, implements or verifies.
 - The verifier gets no implementer reply and no orchestrator opinion.
-- No step starts while a row of `PLAN.md`'s Decisions table says `ASSUMED`.
+- No step starts while a row of `PLAN.md`'s Decisions table says `ASSUMED` (or,
+  outside dark mode, `DARK`).
 - It stops and asks on: a changed operator decision, four failed verify rounds, a
   red or missing CI run, a host action, a model's refusal, a change to
   `STEP-LOOP.md` during the run.
@@ -115,6 +119,43 @@ inside a nested repository, are not seen.
 
 A plugin agent cannot carry its own hooks, and a hook that guessed whether a shell
 command writes would be a blocklist over shell syntax, so there is no such guard.
+
+## Dark mode
+
+`/step-loop:dark on` is for when the operator will be away for hours. Until it ends
+(`--until HH:MM`, or twelve hours by default; `--max-steps N` caps the steps), the
+loop:
+
+- **decides** what it would have asked: it takes the recommended option on a
+  planner's question or an `ASSUMED` Decisions row (marking that row `DARK`), and
+  makes one fix attempt on a red CI run that belongs to the step. Each choice goes
+  into a decision log under `unattended_log` before it is acted on: the question,
+  the options and their trade-offs, the choice and why, a confidence, and what
+  reversing it would touch. The step's pull request lists them too;
+- **parks** a step it may not decide (no recommendation; low confidence on a costly
+  choice; a change to a `DECIDED` or `DARK` decision), and one that hits a hard stop
+  (four failed rounds, red CI after the fix attempt, a host action, a refusal). It
+  sets the step to `parked`, leaves its work on its branch, and moves on to the next
+  step that does not depend on it;
+- **ends the run** on anything that makes the next step untrustworthy: a change to
+  `STEP-LOOP.md` or the marker by a worker, a red gate on the integration branch, an
+  `unknown` fingerprint, failing `gh` authentication, a tree it cannot clean.
+
+Every rail holds in dark mode: no push to the protected branch, no force-push, no
+merge on red, nothing published, the read-only verifier and its fingerprint. Merges
+still go only to the integration branch, so promoting it is where dark choices get
+looked at before they reach the protected branch.
+
+`/step-loop:dark off` ends dark mode and reviews the night: what merged, what parked
+and why, then each decision one at a time, costliest to reverse first. Kept
+decisions become `DECIDED`; changed ones become new steps. Both go to a
+`dark-review-<date>` pull request, which is pushed and merged only on the
+operator's word.
+
+Only the operator can start `/step-loop:dark`; the agents may not touch the marker,
+and the orchestrator checks it after every worker. A permission prompt still waits
+for someone to answer it, so the session's permissions must already allow what the
+loop runs.
 
 ## Upgrading and versions
 

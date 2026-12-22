@@ -149,7 +149,7 @@ models:
   implementer: sonnet
   verifier: opus
 fingerprint_ignored_paths: []    # gitignored paths the verifier must not change either
-unattended_log: .step-decisions/
+unattended_log: .step-decisions/  # gitignored: the dark-mode marker and decision logs
 ---
 
 # Step loop: settings for this repository
@@ -190,7 +190,8 @@ the step is done. How to build it is the planner's job, written to
 |---|---|---|---|
 | 01 | <Title of the first step> | — | todo |
 
-Status is `todo` or `done`. A step inserted later takes a letter suffix (`07a`) so
+Status is `todo`, `done`, or `parked` (set in dark mode when a step needs the
+operator; the operator sets it back to `todo`). A step inserted later takes a letter suffix (`07a`) so
 existing numbers never move. Only the operator adds a row.
 
 ## Decisions
@@ -198,7 +199,9 @@ existing numbers never move. Only the operator adds a row.
 The operator's decisions for this plan. No agent changes a row. A row marked
 `ASSUMED` was proposed by an agent and is not yet confirmed; no step starts while
 one remains. The operator confirms a row by replacing `ASSUMED` with
-`DECIDED <date>`.
+`DECIDED <date>`. In dark mode (`/step-loop:dark`) the loop may take an `ASSUMED`
+row as written and mark it `DARK <date>`; it is in force, but no step starts on it
+outside dark mode until the operator reviews it (`/step-loop:dark off`).
 
 | Id | Decision | Status |
 |---|---|---|
@@ -209,15 +212,16 @@ one remains. The operator confirms a row by replacing `ASSUMED` with
 The orchestrator appends one line to `COUNT.jsonl` in each step's commit:
 
     {"step": "01", "title": "<Title>", "rounds": 1, "verdicts": ["PASS"],
-     "stops": [], "human_items": 0, "started": "<UTC time>", "finished": "<UTC time>",
+     "stops": [], "human_items": 0, "dark_items": 0,
+     "started": "<UTC time>", "finished": "<UTC time>",
      "tokens": {"planner": null, "implementer": null, "verifier": null}}
 
 It is written on one line. `rounds` counts verify rounds. `stops` lists each stop
 with its reason. `human_items` counts everything that went to the operator for the
 step, including stops after the pull request is open (red CI, a host check). A fix
 after red CI is a further verify round and updates this line in its own commit. `tokens` sums each
-role's dispatches across rounds (two verifier rounds add up). A token count the
-runtime does not report is `null`.
+role's dispatches across rounds (two verifier rounds add up). `dark_items` counts the choices the loop took for the step in
+dark mode. A token count the runtime does not report is `null`.
 
 ## Conventions for every step
 
@@ -264,8 +268,8 @@ values and that the table should go, or be kept identical to it.
 - `COUNT.jsonl`: an empty file.
 - `steps/.gitkeep`: an empty file, so that the directory exists.
 - `.gitignore`: a line with `unattended_log` (`.step-decisions/` by default). The
-  orchestrator's log of choices made while the operator is away goes there, and it
-  is never committed.
+  dark-mode marker and the log of choices made while the operator is away go there,
+  and they are never committed.
 
 ## Part 4. Check, then hand over
 
@@ -290,9 +294,11 @@ values and that the table should go, or be kept identical to it.
      to `STEP-LOOP.md` during a run.
    - It never touches the protected branch. The operator promotes the integration
      branch to it, when they choose.
-   - If the operator says they are away, it takes the planner's recommended option
-     on questions that are not on the stop list, and logs each one under
-     `unattended_log` for review.
+   - `/step-loop:dark on` (only the operator can type it) is for when they will be
+     away: the loop takes the recommended option where it would have asked,
+     records each choice and why under `unattended_log`, parks a step that hits a
+     hard stop and moves on, and keeps every rail. `/step-loop:dark off` walks them
+     through the choices one at a time.
    - The verifier has no file-editing tools, and the orchestrator fingerprints the
      working tree around it: a write it makes through the shell is caught and fails
      the round, and a fingerprint it cannot take (an unreadable file, say) counts

@@ -1,6 +1,6 @@
 {
   "name": "step-loop",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "An opt-in plan, implement, verify build loop: a planner, an implementer and a read-only verifier take each step of PLAN.md to a pull request that is merged into an integration branch on green CI.",
   "author": {
     "name": "rappdw"

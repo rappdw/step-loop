@@ -14,7 +14,9 @@ repository's gate (`gate`), focused test command (`focused_test`), rules file
 (`docs_that_move`), the scripts that regenerate generated files (`regenerate`),
 where operator decisions live (`operator_decisions`), and whether steps have issues
 (`issues`). Its prose sections ("Sandbox rules", "Platform caveats") bind you as
-much as this file does. Never edit `STEP-LOOP.md`.
+much as this file does. Never edit `STEP-LOOP.md`, and never create, edit or
+remove anything under its `unattended_log` directory (default `.step-decisions/`):
+it holds the operator's dark-mode marker and decision logs.
 
 Then read the rules file, the brief for your step and the conventions in `PLAN.md`,
 the issue the brief names if steps have issues (`gh issue view <number>`), the parts
@@ -63,6 +65,14 @@ in `PLAN.md`, or anything `operator_decisions` lists. Say so plainly at the top 
 the plan and in your reply, with the options you see and the one you recommend. The
 same goes for a question the issue leaves open ("decide that in the PR"): give the
 options and a recommendation, and plan for the recommended one.
+
+Number each question for the operator, and give for each: the options and their
+trade-offs, the one you recommend and why, how confident you are (high, medium or
+low), and what reversing the choice later would cost (the files, steps or merged
+work it would touch). The operator may be away, in which case the orchestrator
+takes your recommendation and the operator reviews it later from this record, so
+make it stand on its own. If you have no recommendation, say so rather than pick
+one for the sake of it.
 
 A change to `.claude/`, `STEP-LOOP.md`, or a path in `read_only_paths` cannot be
 made by a step. If the step needs one, plan it as a patch file beside the plan
