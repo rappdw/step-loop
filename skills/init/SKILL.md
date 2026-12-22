@@ -95,7 +95,11 @@ the answer. The list covers at least:
   at once, a process limit, anything that has broken a session on this machine;
 - platform caveats: what this machine cannot prove (another OS, a real service, a
   real login), to carry as unverified in every step's report;
-- the models for the three agents (`opus`, `sonnet`, `opus` unless told otherwise).
+- the models for the three agents (`opus`, `sonnet`, `opus` unless told otherwise),
+  and for the reduced verifier of `lite` steps (`sonnet`);
+- step tiers: where the tests live (`test_paths`; propose what you found), which
+  paths hold only documentation (`trivial_paths`), and the size limits for a `lite`
+  step (`tier_limits`, 150 lines and 6 files unless told otherwise).
 
 **Then the real decisions, one at a time.** Ask each of these separately, after the
 list, with your proposed answer and its source, and wait for each answer before the
@@ -148,6 +152,10 @@ models:
   planner: opus
   implementer: sonnet
   verifier: opus
+  verifier_lite: sonnet          # the reduced verifier for lite steps
+tier_limits: {lines: 150, files: 6}  # a lite step bigger than this runs the full loop
+trivial_paths: ["*.md", "docs/**"]   # a trivial step may change only these (no verifier)
+test_paths: ["test/**", "tests/**"]  # editing an existing test here escalates a lite/trivial step
 fingerprint_ignored_paths: []    # gitignored paths the verifier must not change either
 unattended_log: .step-decisions/  # gitignored: the dark-mode marker and decision logs
 ---
@@ -186,9 +194,14 @@ the step is done. How to build it is the planner's job, written to
 
 ## Status
 
-| Step | Title | Depends on | Status |
-|---|---|---|---|
-| 01 | <Title of the first step> | — | todo |
+| Step | Title | Depends on | Tier | Status |
+|---|---|---|---|---|
+| 01 | <Title of the first step> | — | | todo |
+
+Tier is `full` (the default, if empty), `lite` (the implementer plans; a reduced
+verifier checks) or `trivial` (documentation only; no verifier). A lighter step
+that turns out bigger moves to `full` by itself; only the operator sets a lighter
+tier, though the loop may suggest one when they are present.
 
 Status is `todo`, `done`, or `parked` (set in dark mode when a step needs the
 operator; the operator sets it back to `todo`). A step inserted later takes a letter suffix (`07a`) so
@@ -212,7 +225,7 @@ outside dark mode until the operator reviews it (`/step-loop:dark off`).
 The orchestrator appends one line to `COUNT.jsonl` in each step's commit:
 
     {"step": "01", "title": "<Title>", "rounds": 1, "verdicts": ["PASS"],
-     "stops": [], "human_items": 0, "dark_items": 0,
+     "stops": [], "human_items": 0, "dark_items": 0, "tier": "full", "escalated": null,
      "started": "<UTC time>", "finished": "<UTC time>",
      "tokens": {"planner": null, "implementer": null, "verifier": null}}
 

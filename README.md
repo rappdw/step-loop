@@ -65,7 +65,8 @@ of them writes it.
 | `docs_that_move`, `regenerate` | Documents a behaviour change must update; scripts that regenerate generated files. |
 | `operator_decisions` | Where operator decisions live besides `PLAN.md`'s Decisions table. |
 | `process_limit`, `suite_end_markers` | Facts the Processes rules quote. Waiting is always on a process's exit, never on a line of output. |
-| `models` | Per-agent model, passed at dispatch (defaults: opus, sonnet, opus). |
+| `models` | Per-agent model, passed at dispatch (defaults: opus, sonnet, opus; `verifier_lite`: sonnet). |
+| `tier_limits`, `trivial_paths`, `test_paths` | Step tiers: the size a `lite` step may reach, the documentation-only paths a `trivial` step may touch, and where tests live (editing an existing one sends a lighter step to the full loop). |
 | `fingerprint_ignored_paths` | Gitignored paths to include in the verifier's fingerprint (opt-in). |
 | `unattended_log` | The gitignored directory for the dark-mode marker and decision logs (default `.step-decisions/`). |
 
@@ -119,6 +120,26 @@ inside a nested repository, are not seen.
 
 A plugin agent cannot carry its own hooks, and a hook that guessed whether a shell
 command writes would be a blocklist over shell syntax, so there is no such guard.
+
+## Step tiers
+
+A typo fix should not cost what a new feature does. `PLAN.md`'s status table can give
+a step a tier:
+
+| Tier | What runs |
+|---|---|
+| `full` (default) | planner → implementer → verifier |
+| `lite` | the implementer writes a short plan and builds it; a reduced verifier on a cheaper model checks it, with the fingerprint |
+| `trivial` | documentation only (`trivial_paths`): implementer, gate, CI and the orchestrator's read of the diff; no verifier |
+
+The operator sets tiers. Outside dark mode, the loop may suggest one and ask; in dark
+mode it never does. A lighter step moves to `full` by itself, on rules rather than
+judgement: a `trivial` step touching anything outside `trivial_paths`, a `lite` step
+over `tier_limits`, an existing test edited, a protected or decision file touched, a
+red gate, or a `lite` verifier FAIL. The lighter attempt is stashed and the full loop
+starts fresh. Every rail holds in every tier. `COUNT.jsonl` records each step's
+`tier` and whether it escalated, so you can see whether lighter tiers let anything
+through.
 
 ## Dark mode
 

@@ -44,7 +44,10 @@ Optional keys and their defaults when absent: `issues: false`;
 `"step <NN>: <Title> (#<issue>)"`); `pr_title`: the same as `commit_title`;
 `issue_trailer`: none; `read_only_paths: []`; `rules_file: CLAUDE.md`;
 `docs_that_move: []`; `regenerate: []`; `operator_decisions: []`; `models`: each
-agent's own default; `fingerprint_ignored_paths: []`;
+agent's own default (and `verifier_lite`: `sonnet`); `fingerprint_ignored_paths: []`;
+`tier_limits: {lines: 150, files: 6}`; `trivial_paths: ["*.md", "docs/**"]`;
+`test_paths: ["test/**", "tests/**", "spec/**", "**/__tests__/**",
+"**/*_test.*", "**/test_*.*", "**/*.test.*", "**/*.spec.*"]`;
 `unattended_log: .step-decisions/` (the gitignored directory that holds the
 dark-mode marker and decision logs; below, `<unattended_log>`).
 
@@ -145,6 +148,10 @@ depends on is not `done`, stop and say so. Create the step's branch from the cur
 `<integration_branch>`: `step-NN-<slug>`, the slug being a few lowercase words from
 the title. Note the time the step started.
 
+Work out the step's tier (see "Step tiers"). Items 1 to 6 below are the `full` tier;
+a `lite` or `trivial` step follows "Step tiers" instead, until it passes or
+escalates.
+
 1. **Plan.** Dispatch `step-loop:planner` with the step number. When it returns,
    read `steps/NN-<slug>.md`. If the planner reports that the step cannot be done as
    briefed, or made a decision that changes an operator decision (a row of the
@@ -208,7 +215,8 @@ the title. Note the time the step started.
      after the pull request is open), the start and finish times, and the
      tokens each worker used where the runtime reports them, summed per role across
      every dispatch and round (two verifier rounds add up), otherwise `null`, and
-     `dark_items`, the choices taken for this step in dark mode (0 when none).
+     `dark_items`, the choices taken for this step in dark mode (0 when none), and
+     `tier` and `escalated` (see "Step tiers").
    - Commit everything as one commit titled `<commit_title>`, filled from the
      status table. If `<issue_trailer>` is set, end the commit body with it, filled
      in; where `PLAN.md` says which step closes which issue, follow `PLAN.md`.
@@ -248,6 +256,67 @@ the title. Note the time the step started.
    In dark mode, also write the step's outcome to the decision log, and check the
    marker's limits before starting the next step.
 
+## Step tiers
+
+Not every step needs a planner and a verifier on the strongest model. A step's tier
+says how much of the loop it gets. Every rule of the run holds in every tier: the
+gate, CI, a pull request, no merge on red, nothing near `<protected_branch>`, the
+Decisions table, read-only paths, and the sweeps after every worker.
+
+| Tier | For | What runs |
+|---|---|---|
+| `full` | anything that changes behaviour; the default | items 1 to 6 below |
+| `lite` | a small, well-specified change with clear acceptance criteria | the implementer writes a short plan and builds it; a verifier runs a reduced check on `models.verifier_lite`, with the fingerprint |
+| `trivial` | a change only to files matching `<trivial_paths>` (by default Markdown and `docs/`) that changes no behaviour | the implementer, the gate, CI, and your read of the diff; no verifier |
+
+**Where the tier comes from.** The `Tier` column of the status table in `PLAN.md`,
+if the operator set one. A step with no tier is `full`. Outside dark mode you may
+suggest `lite` or `trivial` for a step with no tier, from its brief: say which and
+why in one or two sentences, and ask the operator; take their answer, and record it
+in the step's report. Never suggest a tier in dark mode, and never lower a tier the
+operator set.
+
+**The escalation check.** Before you verify or commit a `lite` or `trivial` step,
+look at everything the implementer changed (`git status --porcelain -uall`,
+`git diff HEAD --numstat`, and the untracked files). The step escalates to `full`
+if any of these holds:
+
+- a `trivial` step changed a file that does not match `<trivial_paths>`;
+- a `lite` step changed more than `<tier_limits>.lines` lines (added plus removed)
+  or more than `<tier_limits>.files` files;
+- an existing file matching `<test_paths>` was modified or deleted (adding new test
+  files is fine);
+- it touched a file in `<operator_decisions>`, `<read_only_paths>`, `.claude/`,
+  `STEP-LOOP.md`, or a file a `<regenerate>` script produces;
+- the implementer reported that the step is bigger than its tier, or that the plan
+  it wrote needed an operator decision;
+- for `lite`, the verifier's verdict was `FAIL`.
+
+Escalation only goes up, to `full`, and you never decide it by judgement: any one
+condition is enough. To escalate, set the work aside, reversibly
+(`git stash push -u -m "step NN <tier> attempt"`), note the stash in the step's
+report, and run the step from item 1 with a fresh planner, so that the full plan is
+not shaped by the lighter attempt. Escalation is not a stop: in dark mode too, the
+step carries on in `full`.
+
+**`lite`.** Dispatch `step-loop:implementer` with the step number and the tier. It
+writes a short plan to `steps/NN-<slug>.md` first (goal, files, acceptance checks,
+out of scope), then builds it. Run the escalation check. Then take a fingerprint
+and dispatch `step-loop:verifier` with the step number, the plan's path and the
+tier `lite`, with the model `models.verifier_lite`; take the fingerprint again, as
+item 3 says. On `PASS`, continue at item 5. On `FAIL`, escalate.
+
+**`trivial`.** Dispatch `step-loop:implementer` with the step number and the tier.
+Run the escalation check. Run `<gate>` once yourself; if it is red, escalate. Read
+the whole diff yourself for anything that is not a documentation change (a code
+block that changed meaning, a configuration value, a link to something that does
+not exist); if you find any, escalate. Then continue at item 5. There is no
+verifier, so the pull request body says so: "Tier: trivial (no verifier); gate and
+CI only."
+
+In `COUNT.jsonl`, record `tier` (the tier the step finished in) and `escalated`
+(the tier it started in, or `null`).
+
 ## When to stop
 
 Stop the loop early for anything that needs the operator: a decision from the planner
@@ -279,6 +348,9 @@ future. Read it before the first step, before each step, and at each point where
 you would ask the operator; the operator can turn it on or off while a run is going.
 Once `until` passes, or the loop has started `max_steps` steps since `started`,
 start no new step: finish the current one (merge it or park it), then end the run.
+
+**Tiers.** Use only the tier the operator set in `PLAN.md`; never suggest one.
+A step with no tier runs `full`. Escalation works as in "Step tiers".
 
 **Every rail holds.** Dark mode changes who answers questions, never the rules:
 `<protected_branch>` untouched, no force-push or amend, no merge on red or absent CI,

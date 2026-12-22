@@ -29,6 +29,12 @@ Then read the rules file, the step's brief and the conventions in `PLAN.md`, the
 issue the brief names if steps have issues, its plan in `steps/NN-<slug>.md`, and
 the uncommitted changes (`git status`, `git diff`, and new files).
 
+If the orchestrator gives you the tier `lite`, the step is a small one whose plan
+the implementer wrote. Run checks 1, 2, 4, 5, 6 and 7. In check 2, read each
+criterion's check and judge whether it would fail if the behaviour were removed;
+run a mutation probe only where you doubt it. In check 3, list only what is faked.
+A plan too thin to judge the step against is a blocking finding.
+
 Check, in this order:
 
 1. **The gate.** Run the gate yourself, once, with no other suite running, and

@@ -21,6 +21,15 @@ Then read the rules file, the step's brief and the conventions in `PLAN.md`, its
 in `steps/NN-<slug>.md`, then the code you will touch and the parts of the documents
 in `docs_that_move` that describe it.
 
+**If the orchestrator gives you a tier of `lite` or `trivial`,** there is no plan
+yet: write it yourself first, to `steps/NN-<slug>.md`, in a few lines: the goal,
+the files you will change, the acceptance checks (each one that would fail if the
+behaviour were removed), and what is out of scope. Then build it. A `trivial` step
+changes only documentation (the paths in `trivial_paths` in `STEP-LOOP.md`) and no
+behaviour. If the step turns out bigger than its tier, or needs a decision that is
+the operator's, stop and say so at the top of your reply; the orchestrator moves it
+to the full loop. Do not trim the step to make it fit.
+
 Build what the plan describes, with the tests it lists. Each acceptance criterion
 needs a check that would fail if the behaviour were removed; a check that only
 exercises a fake of the thing under test, or only finds a mechanism's name in the
