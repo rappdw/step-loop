@@ -300,7 +300,9 @@ values and that the table should go, or be kept identical to it.
      branch, if none does; anything else this machine could not write.
    - Commit `STEP-LOOP.md` (and the other new files) to the integration branch and
      push it. The loop refuses to start while `STEP-LOOP.md` is uncommitted.
-   - Start a new session and type `/step-loop:step`, or `/step-loop:step NN --one`.
+   - Type `/step-loop:step`, or `/step-loop:step NN --one`. This session works; a
+     new one is optional and gives the orchestrator a clean context, which helps
+     on a long run such as a dark night.
 4. Tell the operator how the loop behaves, so that nothing surprises them:
    - It stops and asks on a change to an operator decision, four failed verify
      rounds, a red or missing CI run, a host action, a model's refusal, or a change
