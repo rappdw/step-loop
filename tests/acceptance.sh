@@ -7,7 +7,7 @@
 # so nothing is installed and this checkout is not touched.
 #
 #   bash tests/acceptance.sh            # all checks
-#   bash tests/acceptance.sh verifier   # one: verifier | model | bare-step
+#   bash tests/acceptance.sh verifier   # one: verifier | model | bare-step | hook
 #
 # Costs a few model calls. Writes only to a temp directory, which it removes.
 # Each nested `claude -p` also loads the machine's user-level MCP servers and hooks,
@@ -96,6 +96,28 @@ if [ -z "$ONLY" ] || [ "$ONLY" = bare-step ]; then
   else
     echo "note bare-step: /step did not reach the plugin's skill. Output:"; sed 's/^/     /' "$T/bare.log" | head -10
   fi
+fi
+
+# 4. The SubagentStop hook notes step-loop's workers, and no other, on a step branch.
+if [ -z "$ONLY" ] || [ "$ONLY" = hook ]; then
+  new_repo hook
+  git checkout -q -b step-01-probe
+  before="$(fp)"
+  run_claude "$T/hook.log" "Use the Agent tool twice, one after the other: first subagent_type \
+step-loop:planner with model haiku, then subagent_type general-purpose with model haiku. Give each \
+the task: 'Reply with the single word ready and do nothing else.' Print both replies."
+  after="$(fp)"
+  workers="$(git rev-parse --absolute-git-dir)/step-loop/workers.jsonl"
+  roles="$(python3 -c 'import json,sys; print(" ".join(sorted({json.loads(r)["role"] for r in open(sys.argv[1])})))' \
+    "$workers" 2>/dev/null || true)"
+  [ "$roles" = planner ] && ok "hook: the planner was noted, and no other worker" \
+    || fail "hook: the workers file names '$roles', not only planner"
+  python3 "$PLUGIN/scripts/count.py" tokens 2>/dev/null \
+    | python3 -c 'import json,sys; sys.exit(not (json.load(sys.stdin)["planner"] or {}).get("output", 0) > 0)' \
+    && ok "hook: the planner's output tokens were read from its transcript" \
+    || fail "hook: no output tokens for the planner"
+  [ "$before" != unknown ] && [ "$before" = "$after" ] && ok "hook: the working tree is unchanged" \
+    || fail "hook: the fingerprint changed or is unknown (before: $before, after: $after)"
 fi
 
 [ "$fails" -eq 0 ] && echo "acceptance: no failures" || { echo "acceptance: $fails failed"; exit 1; }

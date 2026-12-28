@@ -1,0 +1,13 @@
+{
+  "description": "step-loop: note where each step-loop worker's transcript is, for the count",
+  "hooks": {
+    "SubagentStop": [
+      {
+        "matcher": "^step-loop:(planner|implementer|verifier)$",
+        "hooks": [
+          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/count.py\" record || true", "timeout": 30 }
+        ]
+      }
+    ]
+  }
+}

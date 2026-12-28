@@ -222,19 +222,8 @@ outside dark mode until the operator reviews it (`/step-loop:dark off`).
 
 ## The count
 
-The orchestrator appends one line to `COUNT.jsonl` in each step's commit:
-
-    {"step": "01", "title": "<Title>", "rounds": 1, "verdicts": ["PASS"],
-     "stops": [], "human_items": 0, "dark_items": 0, "tier": "full", "escalated": null,
-     "started": "<UTC time>", "finished": "<UTC time>",
-     "tokens": {"planner": null, "implementer": null, "verifier": null}}
-
-It is written on one line. `rounds` counts verify rounds. `stops` lists each stop
-with its reason. `human_items` counts everything that went to the operator for the
-step, including stops after the pull request is open (red CI, a host check). A fix
-after red CI is a further verify round and updates this line in its own commit. `tokens` sums each
-role's dispatches across rounds (two verifier rounds add up). `dark_items` counts the choices the loop took for the step in
-dark mode. A token count the runtime does not report is `null`.
+The orchestrator appends one line to `COUNT.jsonl` in each step's commit. The format
+is in the step-loop plugin, `skills/step/COUNT.md`.
 
 ## Conventions for every step
 
