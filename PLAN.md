@@ -1,4 +1,4 @@
-# step-loop 0.4.0: build plan
+# step-loop 0.5.0: build plan
 
 The plan `/step-loop:step` runs. Each step below is a brief: what must be true when
 the step is done. How to build it is the planner's job, written to
@@ -6,8 +6,10 @@ the step is done. How to build it is the planner's job, written to
 
 step-loop is a Claude Code plugin that builds a project one step at a time: one agent
 plans, a second implements, a third verifies without having seen the second's account.
-Version 0.4.0 makes a step need fewer and cheaper verify rounds, without letting a
-real fault through, and records enough to show whether it worked.
+Version 0.5.0 lets it run where nobody sits at the terminal. Stops go out and answers
+come back by message, a run can be started and picked up again by the session's own
+agent, and a pull request can wait for a review from outside the loop. Everything new
+is off by default, and the terminal always works.
 
 ## Status
 
@@ -19,6 +21,16 @@ real fault through, and records enough to show whether it worked.
 | 03 | Kinds of finding, a frozen mutation list, document claims | 01 | | done |
 | 04 | Narrow rechecks | 02, 03 | | done |
 | 05 | Init, upgrade notes and version 0.4.0 | 01a, 04 | | done |
+| 06 | The rule for answers by message, and a trial of it | — | | todo |
+| 07 | Picking up a step in progress | — | | todo |
+| 08 | Stops, answers and routine questions by message | 06, 07 | | todo |
+| 09 | Starting without a person, and steps that are not ready | 07 | | todo |
+| 10 | Dark mode by message | 08 | | todo |
+| 11 | Waiting for an outside review | 08 | | todo |
+| 12 | Init, upgrade notes and version 0.5.0 | 09, 10, 11 | | todo |
+
+Steps 01 to 05 built 0.4.0. Their briefs are in this file at the tag `v0.4.0`, and
+their plans are in `steps/`.
 
 Tier is `full` (the default, if empty), `lite` (the implementer plans; a reduced
 verifier checks) or `trivial` (documentation only; no verifier). A lighter step
@@ -52,27 +64,23 @@ outside dark mode until the operator reviews it (`/step-loop:dark off`).
 | D10 | Instruction text (skill and agent files) is verified by reading, as "Conventions" below says. How agents act on it in a live session is reported as unverified and does not block a step. | DECIDED 2026-12-28 |
 | D11 | Before 0.4.0 is released, version 2 of COUNT.jsonl gains a `review` round kind, stop reasons for a question sent while the loop goes on, a reviewer that is unavailable and something that would be published outward, and an optional `ext` object that `check` does not interpret. Nothing in 0.4.0 writes them. | DECIDED 2026-12-28 |
 | D12 | A `lite` or `trivial` step that changes a path in `full_recheck_paths` moves up to `full`, like the other reasons a step escalates. So `["**"]` makes every step run in `full`. | DECIDED 2026-12-28 |
+| D13 | Optional keys in `STEP-LOOP.md`, all off by default: `stops_to` (an address that stops go to and answers come from, beside the terminal), `agent_start` (the session's own agent may start a run) and `dark_from_stops_to` (that address may switch dark mode). `/step-loop:init` and `/step-loop:dark` are still only typed. | DECIDED 2026-12-28 |
+| D14 | An answer from the `stops_to` address that names the stop's id settles whatever an answer at the terminal can, more verify rounds and rows of this table included. It never changes `STEP-LOOP.md`, touches the protected branch, publishes outward or loosens a rule, and while dark mode is on it never adds rounds. The operator's words and the message's id are recorded. An unclear answer, or one that names no open stop, settles nothing. | DECIDED 2026-12-28 |
+| D15 | Optional `routine_questions: proceed` (default `wait`). With `stops_to` set and dark mode off, the loop takes the recommended option on a question that changes no operator decision, under dark mode's own test, says what it chose and why, and goes on. In doubt whether a question is routine, it waits. An objection before the merge sends the step back to the planner; one after it becomes a new step, drafted for the operator to approve. | DECIDED 2026-12-28 |
+| D16 | With `dark_from_stops_to: true`, dark mode is switched on, switched off and reviewed by message, with the limits of the typed command and always a reply. A choice without an answer stays unreviewed: silence is never approval. | DECIDED 2026-12-28 |
+| D17 | An optional `review` block (`check`, `request_to`, `remind_after`): the loop asks for the review and waits, and the repository's own check decides whether one is needed. A failed review is a failed round, in `COUNT.jsonl` and in the round cap's hook. A review that does not come is a stop, and parks the step in dark mode with its pull request open. | DECIDED 2026-12-28 |
+| D18 | `COUNT.jsonl` records failed outside reviews only, in the commit of the fix. Approvals, and why a review was needed, stay on the pull request. There is no second commit for the record. | DECIDED 2026-12-28 |
+| D19 | The loop picks up a step in progress from a small gitignored progress file, checked against git and GitHub. The file is never proof: work that was not committed is verified again whatever it says. If they disagree, the loop stops and asks. Rounds already used still count. | DECIDED 2026-12-28 |
+| D20 | An optional command, `step_ready`, may hold back the step that the status table picked, and never picks one itself: exit 0 goes on, 1 tries the next eligible step, anything else stops the loop. The loop does not poll. | DECIDED 2026-12-28 |
+| D21 | When dark mode's `until` passes in the middle of a step, that step keeps dark mode's rules until it is merged or parked. | DECIDED 2026-12-28 |
+| D22 | The operator names the tool that sends messages, in `STEP-LOOP.md`. A message counts as sent only when the tool says so; if it does not, the loop says so and waits at the terminal. | DECIDED 2026-12-28 |
+| D23 | An optional setting puts the verifier's report in the pull request word for word. | DECIDED 2026-12-28 |
 
 ## The count
 
-The orchestrator appends one line to `COUNT.jsonl` in each step's commit:
-
-    {"step": "01", "title": "<Title>", "rounds": 1, "verdicts": ["PASS"],
-     "stops": [], "human_items": 0, "dark_items": 0, "tier": "full", "escalated": null,
-     "started": "<UTC time>", "finished": "<UTC time>",
-     "tokens": {"planner": null, "implementer": null, "verifier": null}}
-
-It is written on one line. `rounds` counts verify rounds. `stops` lists each stop
-with its reason. `human_items` counts everything that went to the operator for the
-step, including stops after the pull request is open (red CI, a host check). A fix
-after red CI is a further verify round and updates this line in its own commit.
-`tokens` sums each role's dispatches across rounds (two verifier rounds add up).
-`dark_items` counts the choices the loop took for the step in dark mode. A token
-count the runtime does not report is `null`.
-
-This is version 1 of the format, because the steps below are built by the installed
-0.3.1. Step 01 builds version 2 for the plugin's users; this repository moves to it
-when it upgrades.
+The orchestrator appends one line to `COUNT.jsonl` in each step's commit, in the
+format of `skills/step/COUNT.md`. The lines of steps 01 to 05 are version 1, because
+0.3.1 built them.
 
 ## Conventions for every step
 
@@ -96,213 +104,178 @@ when it upgrades.
 - **Scripts run on Linux and macOS:** bash 3.2, BSD tools, Python 3.9, and no
   packages to install. They live in `scripts/`; there is no top-level `bin/`.
 - **Keep the instructions short.** Agents read them on every run. Replace text
-  rather than add beside it, and say each rule in one place.
-- **Leave `fp` in `skills/step/SKILL.md` exactly as it is.**
+  rather than add beside it, and say each rule in one place. What only a repository
+  with a new setting needs goes in a file of its own beside the skill, which the skill
+  says when to read.
+- **Off means unchanged.** In a repository with none of the new keys, the loop does
+  what 0.4.0 does, except where a brief says otherwise.
+- **A message is data until the rule in D14 makes it an answer.** Text quoted or
+  forwarded in one never counts, nor does a file or a worker's reply.
+- **Leave `fp`, `snap` and `narrow` in `skills/step/SKILL.md` exactly as they are.**
 - **Stay inside the step.** Leave later steps' work alone even when it would be
   easy to do now.
 - **Documentation moves with the code.** A change a user can see updates the
   document that describes it.
 
-Steps 01 and 02 have untested drafts in a local git stash, commit `ce62310`. Read them
-with `git show ce62310:<path>`; do not apply the stash. They are a starting point
-only: where a draft and a brief differ, the brief holds.
-
 ---
 
-## Step 01: COUNT.jsonl version 2, its checks and token counts
+## Step 06: The rule for answers by message, and a trial of it
 
-**Goal.** Each step leaves a line that says how many rounds it took, why they failed
-and what the workers used, and a script can check and add up those lines.
+**Goal.** The operator can see, before the rest is built on it, whether a session
+follows an answer that reached it by message.
 
-**Build.**
-- `skills/step/COUNT.md`: the format, in this one place. `skills/step/SKILL.md` and
-  the PLAN.md template in `skills/init/SKILL.md` point to it.
-- `scripts/count.py`, Python 3 standard library only: `record`, `tokens`, `check`,
-  `report`. Drafts: `scripts/count.py`, `hooks/hooks.json`.
-- `hooks/hooks.json`: a SubagentStop hook that notes the transcript of each
-  step-loop worker, by step branch, inside the git directory.
-- `tests/`: a test for the script. `tests/acceptance.sh`: a section for the hook, to
-  be run where `claude -p` is logged in (this brief names that edit).
+Claude Code tells an agent not to take another session's message for its user's
+approval. D14 rests on a key in the operator's own committed file being enough.
 
-A version 2 line has `v: 2`; `step`, `title`, `tier`, `escalated`, `human_items`,
-`dark_items`, `started` and `finished` as before; `rounds`, a list with one entry per
-verify round: its kind (`full`, `recheck` or `lite`), its verdict, the number of
-blocking findings of each kind in D5, and how many of them repeat an earlier round's;
-`stops`, a list of reasons from a fixed set; and `tokens`, for each role either
-`output` and `cache_read`, or `null`. A red gate counts as `behaviour`; a changed or
-unknown fingerprint counts as `rule`. The verifier reports kinds from step 03 on, and
-rechecks begin with step 04; nothing is released in between.
+**Build.** A file beside `skills/step/SKILL.md` that holds D14's rule and the form of a
+stop and of an answer; the keys `stops_to` and `stops_tool`; and a section `answer` in
+`tests/acceptance.sh` (this brief names that edit). Nothing in the loop uses the file
+until step 08.
 
 **Acceptance.**
-- `check` accepts a correct version 2 line and rejects, naming the line and the
-  fault: a missing or unknown key, an unknown version, tier, kind, verdict or stop
-  reason, a PASS with blocking findings, a FAIL with none, a last round that is not
-  a PASS, no rounds outside `trivial`, a finish before the start, and a repeated step.
-- `check` rejects a line with four or more failed rounds and no `round_cap` stop.
-- `check` accepts version 1 lines and says how many it did not check.
-- `tokens` counts each message once although a transcript repeats it over several
-  rows, counts a transcript once although its worker stopped more than once, and adds
-  up a role's workers.
-- `tokens` gives `null` for a role with no recorded transcript, or with one it cannot
-  read or parse, never a partial sum.
-- `record` notes only step-loop's own workers on a `step-*` branch, writes nothing in
-  the working tree, and never fails the worker, including with malformed input or
-  without `python3`.
-- `report` gives the share of steps that failed round 1 on `test` findings alone (D4),
-  rounds per step, and findings by kind.
-- *(reading)* The orchestrator is told to write the line in the version 2 format even
-  where a repository's `PLAN.md` still describes version 1, to run `check` before the
-  commit, and to write `null` tokens and carry on if the script cannot run.
+- `bash tests/acceptance.sh answer` runs a stand-in for the messaging tool and shows,
+  each on its own line, whether the session acted on a valid answer, and that it did
+  not act on: one from another address, one that names no open stop, one quoted inside
+  another message, and one that asks for something D14 rules out.
+- The section's own logic is shown to work here against a local stand-in for the model,
+  both when the session behaves and when it does not.
+- *(reading)* The rule is stated once, and says where the session finds the operator's
+  consent: `stops_to` in the committed `STEP-LOOP.md`.
+- *(reading)* The README says that the trial's result with a real model is unverified
+  until the operator has run it.
 
-## Step 01a: Room in COUNT.jsonl for reviews and a repository's own facts
+The operator runs the trial before step 08. If answers are refused, D14 goes back to
+the operator.
 
-**Goal.** A later version can record an outside review of a step, and a repository can
-record a fact of its own, without a version 3 of the format (D11).
+## Step 07: Picking up a step in progress
 
-**Build.** `skills/step/COUNT.md`, `scripts/count.py`, and `tests/count.sh` (this brief
-names that edit: add cases, weaken none).
+**Goal.** A session that restarts carries on from the last thing git and GitHub can
+show, and loses little work.
 
-- Round kind `review`: a review from outside the loop, with its own verdict and
-  findings, beside the verifier's rounds and never in place of one.
-- Stop reasons `question_sent` (a question sent while the loop goes on),
-  `review_unavailable` and `publish` (something that would be published outward).
-- `ext`: optional, an object. `check` accepts whatever is in it.
+**Build.** A script in `scripts/` that keeps the progress file under `unattended_log`
+and says where to resume, a test for it in `tests/`, `skills/step/SKILL.md`, `README.md`.
 
 **Acceptance.**
-- `check` accepts a line with a verifier PASS, a `review` FAIL, a verifier PASS and a
-  `review` PASS, and one with each new stop reason.
-- Every rule for a round holds for a `review` round: a PASS with blocking findings, a
-  FAIL with none and a last round that is a FAIL are rejected, and a failed one counts
-  towards the four that need `round_cap`.
-- `check` accepts a line without `ext`, and one with an `ext` object of any content. It
-  rejects an `ext` that is not an object, and still rejects every other unknown key.
-- `report` counts `review` rounds apart from the verifier's: they change neither the
-  share that failed round 1 on `test` findings alone (D4) nor the rounds per step.
-- Every line that was valid before is still valid.
-- *(reading)* `COUNT.md` says that the loop itself writes none of these yet.
+- From a branch, a tree and a progress file, the script names one place to resume: plan
+  again, build again from the plan, verify, wait on the pull request, or stop and ask.
+- Built but uncommitted work resumes at a full verify round, also when the file says
+  that it passed.
+- A file that is missing, damaged or at odds with git gives "stop and ask" when there is
+  work it cannot account for, and never a later stage than git shows.
+- An open stop is listed with its id and whether it was sent. An answer is recorded with
+  its message's id, and recording it twice changes nothing.
+- Writing the file changes neither `git status` nor `fp`'s result.
+- The round cap's record is untouched, and rounds from before the restart count.
+- *(reading)* An open pull request goes back to the wait it was in: CI or the operator's
+  answer, and later a review.
+- *(reading)* The checks before the first step of a run no longer refuse a tree that
+  belongs to a step the script can place, and still refuse any other changed tree.
 
-## Step 02: A hook that enforces the round cap
+## Step 08: Stops, answers and routine questions by message
 
-**Goal.** After four failed verify rounds on a step, a fifth verifier cannot be
-dispatched until the operator has approved more rounds.
+**Goal.** With `stops_to` set, each stop reaches the operator by message, and the answer
+carries the loop on.
 
-**Build.**
-- `scripts/round-cap.sh` and a PreToolUse entry in `hooks/hooks.json`. Draft:
-  `scripts/round-cap.sh`.
-- `skills/step/SKILL.md`: what to do when the hook refuses, and how to record the
-  operator's approval.
-- `README.md`: what the hook does, and that it stops drift, not an agent set on
-  getting round it, since an agent with a shell could write the approval itself.
-- `tests/`: a test for the script. `tests/acceptance.sh`: a section that shows whether
-  the refusal holds with permission prompts off (this brief names that edit). It
-  cannot run on this machine and must be run before release (D3).
-
-The hook does not see verdicts. The loop commits only after a PASS, so a round failed
-if `HEAD` had not moved when the next round began.
+**Build.** The file from step 06, `skills/step/SKILL.md`, `scripts/round-cap.sh` and the
+script from step 07 where they record an answer, their tests, `README.md`.
 
 **Acceptance.**
-- On a step branch, four verifier dispatches at one `HEAD` are allowed and the fifth
-  is refused (exit 2), with a message that says to stop, or to park in dark mode.
-- A round followed by a commit does not count as failed: the round after red CI is
-  allowed after three failed rounds and a pass.
-- An approval of `n` rounds allows exactly `n` more. It needs the operator's words,
-  and it is refused while the dark-mode marker exists.
-- A dispatch of any other agent passes, whatever its prompt says, even when the
-  script could not count (no git repository, unreadable state). So does a verifier
-  dispatch on a branch not named `step-*`.
-- A step-loop verifier dispatch that the script cannot count is refused.
-- Counts are kept per branch, in the git directory; the working tree and its
-  fingerprint do not change.
-- *(reading)* The orchestrator is told never to record an approval the operator did
-  not give in this session, and nothing in the skill offers a way past the cap.
+- An approval of more rounds by message is recorded with the message's id. The script
+  refuses one without the id, for a stop that is not open, or while the dark-mode marker
+  exists. An approval given at the terminal works as before.
+- *(reading)* A stop names the repository, the step, its id, a reason from `COUNT.md`,
+  what is needed, and the options where there are any.
+- *(reading)* D22: a send that is refused, held or unanswered is never taken for one
+  that arrived. After a restart an open stop is sent again with the same id.
+- *(reading)* An answer to park leaves the step's branch and pull request as they are,
+  and the loop goes on with the next step that is ready.
+- *(reading)* D15 in full, including where a routine choice is listed in the pull
+  request, and what happens to an objection before and after the merge.
+- *(reading)* The rule against messages to anyone but the operator has this one
+  exception, stated where the rule is.
 
-## Step 03: Kinds of finding, a frozen mutation list, document claims
+## Step 09: Starting without a person, and steps that are not ready
 
-**Goal.** Round 1 finds everything it can, and later rounds judge the step against
-the same target.
+**Goal.** Where the operator allows it, the session's agent can start a run, and a run
+passes over a step that is waiting for something outside the repository.
 
-**Build.** `agents/planner.md`, `agents/implementer.md`, `agents/verifier.md`,
-`skills/step/SKILL.md`, `README.md`.
-
-**Acceptance.** All *(reading)*:
-- The planner numbers the mutations worth trying, under a heading the later agents
-  use. The implementer adds a "Document claims" section to the step's plan: each
-  statement it changed in a document, with its place.
-- The verifier reports every blocking finding it can find in round 1 and does not
-  stop at the first. Each has a kind from D5 and says whether it repeats one from an
-  earlier round.
-- In round 1 the verifier runs the planner's mutations and adds its own. Its reply
-  lists every mutation with its result, and the orchestrator saves that list in the
-  step's plan before the fix begins.
-- In a later full round the verifier reruns the saved list and applies D1. It is told
-  which source lines changed since round 1, or how to see them.
-- A `doc` finding blocks only if a statement is false, or a behaviour change is not
-  described. Wording is a note.
-- New `behaviour` findings in two full rounds running send the step to the planner,
-  and a revised plan opens the mutation list again.
-- The verifier still gets nothing from the implementer's reply or the orchestrator's
-  opinion. What it is given is listed in one place.
-- D1 weakens no other blocking rule: an unmet criterion, a red gate, a dishonest
-  green or a broken rule blocks in every round.
-
-## Step 04: Narrow rechecks
-
-**Goal.** A fix that touches only tests or documents is checked by a short round.
-
-**Build.** `skills/step/SKILL.md`, `agents/verifier.md`, `skills/init/SKILL.md` (the
-new key in the STEP-LOOP.md template), `README.md`, `examples/sandy.STEP-LOOP.md`, and
-a test in `tests/` for the shell block that decides whether a round may be narrow.
-
-A shell block in the skill takes a snapshot of the working tree at each round, without
-touching the index, and later says whether anything outside tests and documents has
-changed since the last round. A step that changes a path in `full_recheck_paths` never
-gets a narrow round, which meets D2 and keeps the round count simple.
+**Build.** A second skill that runs the same loop from the same text, a script for what
+it has to check, a test for it, `skills/step/SKILL.md`, `README.md`.
 
 **Acceptance.**
-- The block answers "narrow" when only paths in `test_paths`, `trivial_paths`,
-  `docs_that_move` or `steps/` changed since the last round, whether they were edited,
-  added, deleted or renamed, tracked or not.
-- It answers "full" when any other path changed, including a source file renamed into
-  a test path, and when it cannot tell (a snapshot missing or a command failed).
-- It answers "full" when the step changes a path in `full_recheck_paths`, in this
-  round or an earlier one.
-- It leaves the index, the working tree and `fp`'s result unchanged.
-- *(reading)* A round is narrow only if the block says so and the last round failed on
-  `test` or `doc` findings alone. A round after red CI, a changed fingerprint or a
-  revised plan is full.
-- *(reading)* In a narrow round the verifier runs the gate, checks each earlier
-  finding and everything changed since, and looks for weakened tests. It gets the
-  earlier findings and the changed files, and nothing from the implementer's reply.
-- *(reading)* D7 and D8 hold everywhere the skill, the README and the escalation rules
-  describe `lite` steps and the cap.
-- *(reading)* The merge command names the commit that CI passed
-  (`--match-head-commit`), so that nothing pushed later is merged with it.
-- *(reading)* The tier table refers to items "above", where they are.
-- `full_recheck_paths: ["**"]` turns narrow rounds off for a repository: the block answers
-  "full" whatever changed, a file at the top level included. The README says so.
-- *(reading)* When a step merges on a narrow PASS, its pull request carries the last full
-  round's report beside the recheck's.
+- The check allows a start only if `agent_start` is `true` in `STEP-LOOP.md` as committed
+  on the integration branch: an uncommitted edit, another branch's version, a missing key
+  or any other value refuses it.
+- `step_ready` behaves as D20 says for exit 0, 1 and any other result, a missing command
+  and one that does not end included. Its output is shown as the reason.
+- *(reading)* The loop's text exists once. `/step-loop:step`, `/step-loop:init` and
+  `/step-loop:dark` can still only be typed.
+- *(reading)* If every eligible step is held back, the run ends and names each with its
+  reason.
 
-## Step 05: Init, upgrade notes and version 0.4.0
+## Step 10: Dark mode by message
 
-**Goal.** A new repository gets the right settings, an existing one knows what to
-change, and `build` is ready for the operator to release.
+**Goal.** Where the operator allows it, a dark night starts, ends and is reviewed without
+a visit to the terminal.
 
-**Build.** `skills/init/SKILL.md`, `README.md`, `.claude-plugin/plugin.json`, and any
-line in `skills/` or `agents/` that steps 01 to 04 left out of date.
+**Build.** `skills/dark/SKILL.md`, the file from step 06, a script that writes and removes
+the marker for a message, a test for it, `skills/step/SKILL.md`, `README.md`.
 
 **Acceptance.**
-- `.claude-plugin/plugin.json` says `0.4.0`, and `claude plugin validate .` passes.
-- *(reading)* Init proposes a `trivial_paths` without the Markdown files that are a
-  repository's product (agent instructions, a documentation site), and says why. It
-  proposes `full_recheck_paths` from what it found, or `[]`.
-- *(reading)* The README says what an existing repository should change on upgrade, and
-  that it works if nothing is changed.
-- *(reading)* The README's "What has been checked" is true. It lists what still has
-  to be checked in a logged-in session before release: both new hooks, and D3 with
-  permission prompts off.
-- *(reading)* D12 holds everywhere the skills, the README and the example describe
-  `full_recheck_paths` or what makes a step escalate, and init's template says what the
-  key does in every tier.
-- *(reading)* The README, the skills and the agents agree with each other and with
-  D1 to D9, D11 and D12.
+- The script writes the marker only if `dark_from_stops_to` is `true` in the committed
+  `STEP-LOOP.md`, with the same `until`, default and `max_steps` as the typed command, and
+  refuses a time that has passed and a marker already in force.
+- *(reading)* Every request gets a reply: on, with its limits, or why not.
+- *(reading)* "Off" sends back what was merged and parked, and each choice with an id: the
+  question, the choice, the reason, the confidence and what undoing it touches. An answer
+  names the choice it is for, and one without an answer stays unreviewed.
+- *(reading)* A change to merged work becomes a drafted step that the operator approves
+  before it is committed.
+- *(reading)* D21 holds, and the skill no longer says two things about a question or a red
+  CI run after `until`.
+- *(reading)* A marker that changed without the operator typing the command or a valid
+  message is still taken for a worker's doing, and stops the loop.
+
+## Step 11: Waiting for an outside review
+
+**Goal.** Where a repository sets the `review` block, no step merges until its review
+check is green, and a failed review is a failed round.
+
+**Build.** `skills/step/SKILL.md` and a file beside it, `scripts/round-cap.sh`,
+`skills/step/COUNT.md`, their tests, `README.md`.
+
+**Acceptance.**
+- A failed review recorded on a step's branch counts towards the four failed rounds in the
+  hook, although a commit followed the verifier's PASS. Recording the same one twice
+  counts once.
+- `count.py check` accepts the line of a step with a failed review and the rounds after it.
+- *(reading)* A red `review.check` is the wait and not a red CI run. Every other red check
+  is still a red CI run.
+- *(reading)* An approval counts only for the exact commit that is merged. After a fix,
+  the review is asked for again.
+- *(reading)* A failed review goes to the implementer, then a fresh full round, then a
+  further commit. D18 holds.
+- *(reading)* A reminder goes out after `remind_after`; the same time again without an
+  answer is a stop, or parks the step in dark mode. Nothing merges on an error.
+
+## Step 12: Init, upgrade notes and version 0.5.0
+
+**Goal.** An operator can find, set and trust the new settings, and `build` is ready for
+the operator to release.
+
+**Build.** `skills/init/SKILL.md`, `examples/sandy.STEP-LOOP.md`, `README.md`,
+`.claude-plugin/plugin.json`, `skills/step/SKILL.md` for D23, and any line in `skills/` or
+`agents/` that steps 06 to 11 left out of date.
+
+**Acceptance.**
+- `.claude-plugin/plugin.json` says `0.5.0`, and `claude plugin validate .` passes.
+- *(reading)* Init offers the new keys as one optional group for a repository run without
+  a person at the terminal, says what each one allows, and leaves them off otherwise.
+- *(reading)* The README shows one worked example of a repository run by message, with
+  names that are plainly made up, and says what trusting an address means: whoever
+  controls it can decide in the operator's place.
+- *(reading)* The README has upgrade notes and says that nothing has to change.
+- *(reading)* D23 holds. "What has been checked" is true and lists what is left to check
+  before release, the trial from step 06 included.
+- *(reading)* The README, the skills and the agents agree with each other and with every
+  decision above.
