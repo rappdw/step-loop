@@ -209,14 +209,14 @@ escalates.
      left stale), and tests narrowed to suit the code. Send anything you find back
      through step 4; do not fix it yourself.
    - Set the step to `done` in the status table.
-   - Append one line to `COUNT.jsonl` for the step (format in `PLAN.md`,
-     "The count"): the rounds, each round's verdict, the stops and their reasons,
-     how many items went to the operator (every one for this step, including those
-     after the pull request is open), the start and finish times, and the
-     tokens each worker used where the runtime reports them, summed per role across
-     every dispatch and round (two verifier rounds add up), otherwise `null`, and
-     `dark_items`, the choices taken for this step in dark mode (0 when none), and
-     `tier` and `escalated` (see "Step tiers").
+   - Append one line to `COUNT.jsonl` for the step, in the version 2 format of
+     `${CLAUDE_SKILL_DIR}/COUNT.md`, even where `PLAN.md` still describes version 1.
+     Its `tokens` value is what this prints, run on the step's branch:
+     `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/count.py" tokens`. Then run
+     `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/count.py" check`. Correct a fault in this
+     step's line to what happened, never to what passes; report a fault in another
+     line and leave it. If the script cannot run, write `null` for each role's tokens,
+     carry on, and say so in the step's report.
    - Commit everything as one commit titled `<commit_title>`, filled from the
      status table. If `<issue_trailer>` is set, end the commit body with it, filled
      in; where `PLAN.md` says which step closes which issue, follow `PLAN.md`.
@@ -238,7 +238,7 @@ escalates.
      the same way as the first: the implementer makes the fix, a fresh verifier
      round (item 3, with the fingerprint; a FAIL goes through item 4) must PASS
      before you commit it, and the commit updates the step's `COUNT.jsonl` line
-     (rounds, verdicts, stops, `human_items`, tokens, finish time). Never amend the
+     and checks it again, as above. Never amend the
      first commit. Then push and wait for CI again.
    - On green (or with `ci: none`, on the verifier's PASS), check out
      `<integration_branch>` first, then merge:
@@ -313,9 +313,6 @@ block that changed meaning, a configuration value, a link to something that does
 not exist); if you find any, escalate. Then continue at item 5. There is no
 verifier, so the pull request body says so: "Tier: trivial (no verifier); gate and
 CI only."
-
-In `COUNT.jsonl`, record `tier` (the tier the step finished in) and `escalated`
-(the tier it started in, or `null`).
 
 ## When to stop
 

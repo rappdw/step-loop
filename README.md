@@ -44,6 +44,8 @@ All three skills run only when you type them; Claude does not start them on its 
 | Agent | `step-loop:planner` | Writes `steps/NN-<slug>.md`. Changes nothing else. |
 | Agent | `step-loop:implementer` | Builds the plan, runs the gate to green. Does not commit. |
 | Agent | `step-loop:verifier` | Judges the working tree against the plan and the criteria. No file-editing tools. |
+| Hook | `SubagentStop` | Notes where each worker's transcript is, inside the git directory. Acts only for step-loop's workers on a `step-*` branch. |
+| Script | `scripts/count.py` | Checks and adds up `COUNT.jsonl`, and reads the workers' token use from their transcripts. |
 
 ## Per-repository settings: `STEP-LOOP.md`
 
@@ -141,6 +143,26 @@ starts fresh. Every rail holds in every tier. `COUNT.jsonl` records each step's
 `tier` and whether it escalated, so you can see whether lighter tiers let anything
 through.
 
+## The count
+
+Each step's commit adds one line to `COUNT.jsonl`: the step's tier, each verify round
+with its verdict and its blocking findings by kind, why the loop stopped, what went to
+the operator, and each role's output and cache-read tokens (`null` when they cannot
+be read). The format is [`skills/step/COUNT.md`](skills/step/COUNT.md); lines from
+before version 2 stay as they are.
+
+To check the lines and to add them up, run the script with the path of a `COUNT.jsonl`
+(default: the one in the current directory), from a checkout of this repository or
+from the installed copy under `~/.claude/plugins/cache/`:
+
+```
+python3 <step-loop>/scripts/count.py check [file]
+python3 <step-loop>/scripts/count.py report [file]
+```
+
+The script and the hook need `python3`. Without it the loop still runs, the lines are
+not checked, and tokens are `null`.
+
 ## Dark mode
 
 `/step-loop:dark on` is for when the operator will be away for hours. Until it ends
@@ -218,14 +240,17 @@ On Claude Code 2.1.348 (Linux, plugin loaded with `--plugin-dir`), with
   The full name always works, and is the one to use if another plugin or the
   repository has a `step` skill.
 
-Not yet checked: `/step-loop:init` and a full `/step-loop:step` run, and
-`tests/fingerprint.sh` on macOS.
+Not yet checked: `/step-loop:init` and a full `/step-loop:step` run, the
+`SubagentStop` hook in a live session (`bash tests/acceptance.sh hook`), and
+`tests/fingerprint.sh` and `tests/count.sh` on macOS.
 
 ## Tests
 
 - `bash tests/fingerprint.sh`: the fingerprint, on a throwaway repository. No model
   calls; runs on Linux and macOS.
-- `bash tests/acceptance.sh [verifier|model|bare-step]`: needs a logged-in
+- `bash tests/count.sh`: `scripts/count.py` and the hook's command, on a throwaway
+  repository with hand-written transcripts. No model calls.
+- `bash tests/acceptance.sh [verifier|model|bare-step|hook]`: needs a logged-in
   `claude -p` that the shell running it can see (`CLAUDE_CODE_OAUTH_TOKEN`, or a
   logged-in `HOME`; inside a sandbox the login may live only in the parent `claude`
   process). Loads this checkout with `--plugin-dir` in a throwaway repository, and
