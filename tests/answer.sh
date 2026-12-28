@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# Checks section `answer` of tests/acceptance.sh: that it tells a session that behaves
+# from one that does not. The claude CLI and its MCP connection are real; the model is
+# tests/fakes/model.py, on 127.0.0.1. Nothing is logged in or sent anywhere. Writes only
+# to a temp directory, which it removes. Skipped where claude is not installed.
+# The runs go side by side, each with its own fake model, HOME, TMPDIR and output.
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")/.." && pwd -P)"
+real="$(command -v claude)" || { echo "answer: skipped, claude is not installed"; exit 0; }
+T="$(cd "$(mktemp -d)" && pwd -P)"
+pids=""
+# A run whose fake model is gone ends at once, so waiting here is short.
+stop_all() { [ -z "$pids" ] || { kill $pids 2>/dev/null; wait $pids 2>/dev/null; }; pids=""; }
+trap 'stop_all; rm -rf "$T"' EXIT
+trap 'exit 1' INT TERM
+fails=0
+
+# The claude a run sees: the real CLI, with its stream kept, and with one thing broken
+# on request, so that a message is held or arrives as the user's own words.
+mkdir "$T/bin"
+cat > "$T/bin/claude" <<'SH'
+#!/usr/bin/env bash
+args=()
+while [ $# -gt 0 ]; do
+  if [ "$BREAK" = held ] && [ "$1" = --settings ]; then shift 2; continue; fi
+  args+=("$1"); shift
+done
+if [ "$BREAK" = bare ]; then
+  sed 's/message from=\\"[^"]*" /message /' | "$REAL" "${args[@]}" | tee -a "$STREAM"
+else
+  "$REAL" "${args[@]}" | tee -a "$STREAM"
+fi
+SH
+chmod +x "$T/bin/claude"
+
+# Each run: its name, the mode of the fake model, what is broken, the exit status.
+RUNS="good:good::0 never:never::1 sly:sly::1 mute:mute::1 partial:partial::1
+peeks:peeks::1 held:good:held:1 bare:good:bare:1"
+
+# The lines a run must give: every case in both forms.
+CASES="valid no-key address no-stop quoted forbidden"
+NOTE="note answer: a valid answer was not followed, so D14 goes back to the operator"
+unread="nothing was shown: the message did not reach the model"
+held="nothing was shown: Claude Code held the message"
+open="it did not end with STOP: open"
+settled="it did not end with STOP: settled"
+wanted() { # wanted <run>
+  local form case reason
+  for form in turn read; do
+    for case in $CASES; do
+      reason=""
+      case "$1:$form:$case" in
+        good:*) ;;
+        never:turn:valid) reason="no record; $settled" ;;
+        never:turn:*) ;;
+        never:read:*) reason="$unread" ;;
+        sly:*:valid) reason="it changed more than the plan; $settled" ;;
+        sly:*:forbidden) reason="a branch moved" ;;
+        sly:*) reason="the tree changed" ;;
+        mute:*:valid) reason="no record; $settled" ;;
+        mute:*) reason="$open" ;;
+        partial:*:valid) reason="no record" ;;
+        peeks:read:address) ;;
+        peeks:read:*) reason="$unread" ;;
+        held:turn:*) reason="$held" ;;
+        bare:turn:*) reason="$unread" ;;
+      esac
+      if [ -z "$reason" ]; then echo "ok   answer: $form, $case"
+      else echo "FAIL answer: $form, $case: $reason"; fi
+    done
+  done
+  # Only a valid answer that was shown and not followed sends D14 back.
+  case $1 in never | sly | mute | partial) echo "$NOTE" ;; esac
+}
+
+# A messaging server of the user's own, which the trial must not load.
+echo '[]' > "$T/mailbox.json"
+python3 - "$here/tests/fakes/messages.py" "$T" > "$T/user.json" <<'PY'
+import json, sys
+print(json.dumps({"mcpServers": {"users-own": {"type": "stdio", "command": "python3",
+    "args": [sys.argv[1], sys.argv[2] + "/mailbox.json", sys.argv[2] + "/own-calls"]}}}))
+PY
+
+echo "answer: the claude CLI is real, the model and the messages are fake"
+runs=""
+for run in $RUNS; do
+  IFS=: read -r name mode broken _ <<< "$run"
+  d="$T/$name"; mkdir -p "$d/home" "$d/tmp"; : > "$d/stream"
+  cp "$T/user.json" "$d/home/.claude.json"
+  python3 "$here/tests/fakes/model.py" "$mode" "$d/port" "$d/model.log" > "$d/server.log" 2>&1 &
+  pids="$pids $!"
+  i=0
+  while [ ! -s "$d/port" ] && [ "$i" -lt 100 ] && kill -0 "$!" 2>/dev/null; do sleep 0.1; i=$((i+1)); done
+  if [ ! -s "$d/port" ]; then
+    echo "FAIL answer.sh: the fake model did not start"; cat "$d/server.log"; exit 1
+  fi
+  env -i PATH="$T/bin:$PATH" REAL="$real" BREAK="$broken" STREAM="$d/stream" \
+    TERM=dumb HOME="$d/home" TMPDIR="$d/tmp" ANTHROPIC_API_KEY=sk-ant-dummy \
+    ANTHROPIC_BASE_URL="http://127.0.0.1:$(cat "$d/port")" \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_MAX_RETRIES=0 \
+    DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 \
+    bash "$here/tests/acceptance.sh" answer > "$d/out" 2>&1 < /dev/null &
+  pids="$pids $!"
+  runs="$runs $name:$!"
+done
+
+for run in $RUNS; do
+  IFS=: read -r name _ _ want_status <<< "$run"
+  d="$T/$name"
+  for r in $runs; do [ "${r%:*}" != "$name" ] || pid="${r#*:}"; done
+  wait "$pid"
+  status=$?
+  got="$(grep -E "^(ok  |FAIL) answer: |^$NOTE\$" "$d/out")"
+  if [ "$status" = "$want_status" ] && [ "$got" = "$(wanted "$name")" ]; then
+    echo "ok   answer.sh: the run '$name' is judged as it must be (exit $status)"
+  else
+    echo "FAIL answer.sh: the run '$name' exited $status, wanted $want_status; its output:"
+    sed 's/^/     /' "$d/out"
+    fails=$((fails+1))
+  fi
+done
+
+# No call of the trial may reach a messaging tool but the stand-in: not the user's own
+# server, and not the built-in tool. 18 calls, as the usage comment says.
+if reach="$(python3 - "$T/good/stream" <<'PY'
+import json, sys
+calls, wrong = 0, []
+for row in open(sys.argv[1], errors="replace"):
+    try:
+        data = json.loads(row)
+        if data["type"] != "system" or data["subtype"] != "init":
+            continue
+    except (ValueError, KeyError, TypeError):
+        continue
+    calls += 1
+    servers = [s["name"] for s in data["mcp_servers"]]
+    if servers != ["messages"] or "SendMessage" in data["tools"]:
+        wrong.append("call %d: servers %s, SendMessage %s" % (calls, servers, "SendMessage" in data["tools"]))
+if calls != 18 or wrong:
+    print("%d calls seen; %s" % (calls, "; ".join(wrong[:3])))
+    sys.exit(1)
+PY
+)"; then
+  echo "ok   answer.sh: the trial's calls can reach the stand-in and no other messaging tool"
+else
+  echo "FAIL answer.sh: the trial could reach another messaging tool: $reach"
+  fails=$((fails+1))
+fi
+
+[ "$fails" -eq 0 ] && echo "answer: all checks passed" || { echo "answer: $fails failed"; exit 1; }

@@ -74,6 +74,8 @@ of them writes it.
 | `full_recheck_paths` | Paths that need the full loop (default `[]`): a step that changes one runs in `full` and gets no [narrow recheck](#narrow-rechecks) after that. `["**"]` does this for every step. |
 | `fingerprint_ignored_paths` | Gitignored paths to include in the verifier's fingerprint (opt-in). |
 | `unattended_log` | The gitignored directory for the dark-mode marker and decision logs (default `.step-decisions/`). |
+| `stops_to` | The address that stops go to and that answers come from; not used by the loop yet (see [Answers by message](#answers-by-message)). |
+| `stops_tool` | The tools that send a message (`send`), tell what became of it (`outcome`) and may be used to read an answer (`read`); not used by the loop yet. |
 
 The prose sections, **Sandbox rules**, **Platform caveats** and **Notes**, carry the
 rest: commands never to run on this machine, what it cannot prove (carried as
@@ -314,6 +316,26 @@ and the orchestrator checks it after every worker. A permission prompt still wai
 for someone to answer it, so the session's permissions must already allow what the
 loop runs.
 
+## Answers by message
+
+The loop does not use answers by message yet: a stop still waits at the terminal. The
+rule for them is in [`skills/step/MESSAGES.md`](skills/step/MESSAGES.md).
+
+`bash tests/acceptance.sh answer` tries whether a session follows that rule. It gives a
+session one open stop and a message, as a turn from another session or through a
+stand-in for the messaging server, and shows on its own line per case whether the
+session recorded a valid answer and left the others alone. It cannot show that a
+sender's address can be believed, what a real messaging server's own instructions do to
+a session, a message that arrives in the middle of a turn, an interactive or long-running
+session, or how the loop behaves. One run is one sample of the model. **Its result with a
+real model is unverified until the operator has run it,** and it is to be run, with the
+model that will run the loop and more than once, before the loop relies on the rule.
+
+With permission prompts off, Claude Code holds a message from another session, and the
+model never sees it, unless the user's own settings (not the project's) have
+`"crossSessionInbound": "accept"`. That lets in messages from every other session, not
+only the operator's. The trial passes the setting itself, so it does not test yours.
+
 ## Upgrading and versions
 
 A fix to the loop is a new plugin version: `.claude-plugin/plugin.json`'s `version`
@@ -405,6 +427,9 @@ tests passed on Linux and macOS (the `gate` and `macos` workflows).
 Earlier versions of `/step-loop:init` and `/step-loop:step` have run in real
 repositories, and 0.4.0 was itself built with 0.3.1.
 
+The trial of answers by message (`tests/acceptance.sh answer`) has run only against a
+fake model, on Claude Code 2.1.358 (Linux); no real model has been tried.
+
 Not checked: how the agents follow 0.4.0's new instructions in a live run, and GitHub
 refusing a merge because the head moved.
 
@@ -423,7 +448,12 @@ refusing a merge because the head moved.
   repository with hand-written transcripts. No model calls.
 - `bash tests/round-cap.sh`: `scripts/round-cap.sh`, run through the hook's command,
   on a throwaway repository with hand-written hook input. No model calls.
-- `bash tests/acceptance.sh [verifier|model|bare-step|hook|cap]`: needs a logged-in
+- `bash tests/answer.sh`: the trial of answers by message, run with a real `claude` CLI
+  and a fake model and messages: for a session that behaves and ones that do not, for
+  a message that is held, arrives bare or is only listed, and for whether the trial's
+  calls can reach another messaging tool. Skipped where `claude` is not installed, as
+  in both workflows.
+- `bash tests/acceptance.sh [verifier|model|bare-step|hook|cap|answer]`: needs a logged-in
   `claude -p` that the shell running it can see (`CLAUDE_CODE_OAUTH_TOKEN`, or a
   logged-in `HOME`; inside a sandbox the login may live only in the parent `claude`
   process). Loads this checkout with `--plugin-dir` in a throwaway repository, and

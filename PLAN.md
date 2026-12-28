@@ -21,7 +21,7 @@ is off by default, and the terminal always works.
 | 03 | Kinds of finding, a frozen mutation list, document claims | 01 | | done |
 | 04 | Narrow rechecks | 02, 03 | | done |
 | 05 | Init, upgrade notes and version 0.4.0 | 01a, 04 | | done |
-| 06 | The rule for answers by message, and a trial of it | — | | todo |
+| 06 | The rule for answers by message, and a trial of it | — | | done |
 | 07 | Picking up a step in progress | — | | todo |
 | 08 | Stops, answers and routine questions by message | 06, 07 | | todo |
 | 09 | Starting without a person, and steps that are not ready | 07 | | todo |
