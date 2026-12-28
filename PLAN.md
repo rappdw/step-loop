@@ -69,7 +69,7 @@ outside dark mode until the operator reviews it (`/step-loop:dark off`).
 | D15 | Optional `routine_questions: proceed` (default `wait`). With `stops_to` set and dark mode off, the loop takes the recommended option on a question that changes no operator decision, under dark mode's own test, says what it chose and why, and goes on. In doubt whether a question is routine, it waits. An objection before the merge sends the step back to the planner; one after it becomes a new step, drafted for the operator to approve. | DECIDED 2026-12-28 |
 | D16 | With `dark_from_stops_to: true`, dark mode is switched on, switched off and reviewed by message, with the limits of the typed command and always a reply. A choice without an answer stays unreviewed: silence is never approval. | DECIDED 2026-12-28 |
 | D17 | An optional `review` block (`check`, `request_to`, `remind_after`): the loop asks for the review and waits, and the repository's own check decides whether one is needed. A failed review is a failed round, in `COUNT.jsonl` and in the round cap's hook. A review that does not come is a stop, and parks the step in dark mode with its pull request open. | DECIDED 2026-12-28 |
-| D18 | `COUNT.jsonl` records failed outside reviews only, in the commit of the fix. Approvals, and why a review was needed, stay on the pull request. There is no second commit for the record. | DECIDED 2026-12-28 |
+| D18 | `COUNT.jsonl` records failed outside reviews only, in the commit of the fix. Approvals, and why a review was needed, stay on the pull request. An optional setting, off by default, makes a step's one commit two, both before the push: the work the verifier passed, then only the step's row in the status table and its line in `COUNT.jsonl`. A further round on an open pull request adds the same pair. The merge is still a squash. | DECIDED 2026-12-28 |
 | D19 | The loop picks up a step in progress from a small gitignored progress file, checked against git and GitHub. The file is never proof: work that was not committed is verified again whatever it says. If they disagree, the loop stops and asks. Rounds already used still count. | DECIDED 2026-12-28 |
 | D20 | An optional command, `step_ready`, may hold back the step that the status table picked, and never picks one itself: exit 0 goes on, 1 tries the next eligible step, anything else stops the loop. The loop does not poll. | DECIDED 2026-12-28 |
 | D21 | When dark mode's `until` passes in the middle of a step, that step keeps dark mode's rules until it is merged or parked. | DECIDED 2026-12-28 |
@@ -206,7 +206,8 @@ it has to check, a test for it, `skills/step/SKILL.md`, `README.md`.
 - The check allows a start only if `agent_start` is `true` in `STEP-LOOP.md` as committed
   on the integration branch: an uncommitted edit, another branch's version, a missing key
   or any other value refuses it.
-- `step_ready` behaves as D20 says for exit 0, 1 and any other result, a missing command
+- `step_ready` gets the step's number in place of `<NN>` in its command, and behaves as
+  D20 says for exit 0, 1 and any other result, a missing command
   and one that does not end included. Its output is shown as the reason.
 - *(reading)* The loop's text exists once. `/step-loop:step`, `/step-loop:init` and
   `/step-loop:dark` can still only be typed.
@@ -231,6 +232,8 @@ the marker for a message, a test for it, `skills/step/SKILL.md`, `README.md`.
   names the choice it is for, and one without an answer stays unreviewed.
 - *(reading)* A change to merged work becomes a drafted step that the operator approves
   before it is committed.
+- *(reading)* "Off" by message takes effect at the loop's next decision point, as the
+  typed command does. D21 is about `until` alone.
 - *(reading)* D21 holds, and the skill no longer says two things about a question or a red
   CI run after `until`.
 - *(reading)* A marker that changed without the operator typing the command or a valid
@@ -254,7 +257,12 @@ check is green, and a failed review is a failed round.
 - *(reading)* An approval counts only for the exact commit that is merged. After a fix,
   the review is asked for again.
 - *(reading)* A failed review goes to the implementer, then a fresh full round, then a
-  further commit. D18 holds.
+  further commit.
+- *(reading)* D18 holds. With its setting on, the second commit changes nothing but the
+  step's status row and its count line, and a mutation list saved after a PASS goes in
+  the first. With it off, a step is one commit as before. The README says what the split
+  does not prove: the loop makes both commits, so it cannot show that the first is what
+  the verifier passed.
 - *(reading)* A reminder goes out after `remind_after`; the same time again without an
   answer is a stop, or parks the step in dark mode. Nothing merges on an error.
 
