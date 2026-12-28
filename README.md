@@ -70,8 +70,8 @@ of them writes it.
 | `operator_decisions` | Where operator decisions live besides `PLAN.md`'s Decisions table. |
 | `process_limit`, `suite_end_markers` | Facts the Processes rules quote. Waiting is always on a process's exit, never on a line of output. |
 | `models` | Per-agent model, passed at dispatch (defaults: opus, sonnet, opus; `verifier_lite`: sonnet). |
-| `tier_limits`, `trivial_paths`, `test_paths` | Step tiers: the size a `lite` step may reach, the documentation-only paths a `trivial` step may touch, and where tests live (editing an existing one sends a lighter step to the full loop). |
-| `full_recheck_paths` | Paths that rule out a [narrow recheck](#narrow-rechecks) (default `[]`); `["**"]` turns narrow rechecks off. |
+| `tier_limits`, `trivial_paths`, `test_paths` | Step tiers: the size a `lite` step may reach, the documentation-only paths a `trivial` step may touch (never Markdown that is the product), and where tests live (editing an existing one sends a lighter step to the full loop). |
+| `full_recheck_paths` | Paths that need the full loop (default `[]`): a step that changes one runs in `full` and gets no [narrow recheck](#narrow-rechecks) after that. `["**"]` does this for every step. |
 | `fingerprint_ignored_paths` | Gitignored paths to include in the verifier's fingerprint (opt-in). |
 | `unattended_log` | The gitignored directory for the dark-mode marker and decision logs (default `.step-decisions/`). |
 
@@ -99,9 +99,11 @@ to the loop, never loosen it.
   recheck, the command shows what changed since the last round instead.
 - No step starts while a row of `PLAN.md`'s Decisions table says `ASSUMED` (or,
   outside dark mode, `DARK`).
-- It stops and asks on: a changed operator decision, four failed verify rounds, a
-  red or missing CI run, a host action, a model's refusal, a change to
-  `STEP-LOOP.md` during the run.
+- It stops and asks on: a choice that is the operator's, four failed verify rounds, a
+  verifier the round cap's hook refuses, a red or missing CI run, a merge refused
+  because the branch's head moved, a host action, a model's refusal, a step this
+  machine cannot verify, a change a worker made to `STEP-LOOP.md` or the dark-mode
+  marker, and anything else that makes the next step untrustworthy.
 - Never force-push, never amend a pushed commit, never merge on non-green checks,
   never touch the protected branch, publish nothing outward.
 - Workers run in the foreground, stop what they start, and say so; the orchestrator
@@ -110,53 +112,61 @@ to the loop, never loosen it.
 
 ### What blocks a step
 
-A step is blocked by an unmet or unproven acceptance criterion, a red gate, a dishonest
-green or a broken rule. Each blocking finding has a kind: `behaviour` (the step does the
-wrong thing, or the gate is red), `test` (a check is missing, weak or dishonest), `doc`
-or `rule`. A `doc` finding blocks only if a document is false or silent about a change
-in behaviour, or a criterion asks for more; a rule broken in a document blocks like any
-other. The implementer lists, in the step's plan, the document statements it changed,
-and the verifier checks them.
+A step is blocked by an unmet or unproven acceptance criterion, a red gate, a
+dishonest green or a broken rule. Each blocking finding has a kind: `behaviour` (the
+step does the wrong thing, or the gate is red), `test` (a check is missing, weak or
+dishonest), `doc` or `rule`. A `doc` finding blocks only if a document is false or
+silent about a change in behaviour, or a criterion asks for more; a rule broken in a
+document blocks like any other. The implementer lists, in the step's plan, the
+document statements it changed, and the verifier checks them.
 
-The first full round reports every blocking finding it can find. It runs the planner's
-mutations and adds its own, and that list is saved in the step's plan before any fix.
-Later full rounds rerun it, and try new mutations on source lines changed since it was
-saved. In a later round, a listed mutation that was killed and now survives blocks, and
-so does an earlier blocking finding that is not fixed. Any other weak but honest check
-is only a note, unless it shows that the code does the wrong thing, the criterion has no
-check at all, or the gap is in those changed lines. Nothing else blocks less.
+The first full round reports every blocking finding it can find. It runs the
+planner's mutations and adds its own, and that list is saved in the step's plan
+before any fix. Later full rounds rerun it, and try new mutations on source lines
+changed since it was saved. In a later round, a listed mutation that was killed and
+now survives blocks, and so does an earlier blocking finding that is not fixed. Any
+other weak but honest check is only a note, unless it shows that the code does the
+wrong thing, the criterion has no check at all, or the gap is in those changed lines.
+Nothing else blocks less.
 
-New `behaviour` findings in two full rounds running send the step back to the planner,
-and the revised plan opens the mutation list again. The cap of four failed rounds still
-holds.
+New `behaviour` findings in two full rounds running send the step back to the
+planner, and the revised plan opens the mutation list again. The cap of four failed
+rounds still holds.
 
 ### Narrow rechecks
 
 A recheck is narrow when the last round failed on `test` or `doc` findings alone and
 only `test_paths`, `trivial_paths`, `docs_that_move` or `steps/` changed since. The
 verifier then runs the gate, checks that each earlier finding is fixed, reads what
-changed, and applies the rules to those changes. It does not check every criterion again.
+changed, and applies the rules to those changes. It does not check every criterion
+again.
 
-A round is full all the same after red CI, after a changed fingerprint, after a new or
-revised plan, and when the loop's snapshots of the tree cannot tell. A step may merge on a
-narrow PASS; its pull request then carries the last full round's report too (for a `lite`
-step without one, the last reduced round's).
+A round is full all the same after red CI, after a changed fingerprint, after a new
+or revised plan, and when the loop's snapshots of the tree cannot tell. A step may
+merge on a narrow PASS; its pull request then carries the last full round's report
+too (for a `lite` step without one, the last reduced round's).
 
-`full_recheck_paths` names paths where that is not enough: a step that changes one of them
-in any round never gets a narrow one after that. `["**"]` turns narrow rechecks off.
+`full_recheck_paths` names paths where that is not enough. A `lite` or `trivial` step
+that changes one [moves up to `full`](#step-tiers), and no step gets a narrow recheck
+after changing one. So `["**"]` makes every step run in `full` and turns narrow
+rechecks off. The step's own plan in `steps/` counts, so `*.md` does the same. An
+entry that matches nothing, a misspelt one for example, is not reported and has no
+effect.
 
-How patterns are read here, in all four lists: a path is relative to the repository's root
-and case-sensitive, `*` stops at `/`, `**/` means any depth with the top level included,
-and a directory stands for all that is in it. So `*.md` covers top-level Markdown only. A
-`full_recheck_paths` entry also counts if it matches with `*` crossing `/`, and works with
-or without a trailing slash. In `test_paths`, `trivial_paths` and `docs_that_move`, write a
-directory whose name has a wildcard with its trailing slash (`**/fixtures/`); without it,
-what is in the directory is not covered. Every round is full if any of the four lists has an
-entry with `[`, `{`, `!` or a backslash, with a space at either end, with `.`, `..` or an
-empty part in it (`./src`, `a//b`), or starting with `/`.
+How patterns are read here, in all four lists: a path is relative to the repository's
+root and case-sensitive, `*` stops at `/`, `**/` means any depth with the top level
+included, and a directory stands for all that is in it. So `*.md` covers top-level
+Markdown only. A `full_recheck_paths` entry also counts if it matches with `*`
+crossing `/`, and works with or without a trailing slash. In `test_paths`,
+`trivial_paths` and `docs_that_move`, write a directory whose name has a wildcard
+with its trailing slash (`**/fixtures/`); without it, what is in the directory is not
+covered. Every round is full if any of the four lists has an entry with `[`, `{`, `!`
+or a backslash, with a space at either end, with `.`, `..` or an empty part in it
+(`./src`, `a//b`), or starting with `/`. Such an entry in `full_recheck_paths` also
+moves every `lite` and `trivial` step up to `full`.
 
-The snapshot does not see an edit inside a nested repository, or to an ignored file that
-was forced into the index, so a change there alone does not make a round full.
+The snapshot does not see an edit inside a nested repository, or to an ignored file
+that was forced into the index, so a change there alone does not make a round full.
 
 ### How read-only the verifier is
 
@@ -181,34 +191,38 @@ command writes would be a blocklist over shell syntax, so there is no such guard
 
 ### The round cap
 
-A step stops after four failed verify rounds. Narrow rechecks and a `lite` step's rounds
-count like any other. The skill says so, and a `PreToolUse` hook holds the orchestrator
-to it: `scripts/round-cap.sh` notes each dispatch of `step-loop:verifier` on a `step-*`
-branch, in the git directory (nothing in the working tree changes), and refuses the next
-one once four rounds have failed. It does not see verdicts: a round counts as failed if
-no commit followed it before the next one, so an interrupted round counts too. The
-commit that parks a step does not count as one. When the operator asks for more rounds,
-the orchestrator records the number with their words; that is refused before the cap is
-reached, and while the dark-mode marker exists, expired or not (the operator types
-`/step-loop:dark off` first). A verifier dispatch that cannot be counted (no repository,
-a detached `HEAD`, state it cannot read or write) is refused, while every other agent
-passes.
+A step stops after four failed verify rounds. Narrow rechecks and a `lite` step's
+rounds count like any other. The skill says so, and a `PreToolUse` hook holds the
+orchestrator to it: `scripts/round-cap.sh` notes each dispatch of
+`step-loop:verifier` on a `step-*` branch, in the git directory (nothing in the
+working tree changes), and refuses the next one once four rounds have failed. It does
+not see verdicts: a round counts as failed if no commit followed it before the next
+one, so an interrupted round counts too. The commit that parks a step does not count
+as one. When the operator asks for more rounds, the orchestrator records the number
+with their words; that is refused before the cap is reached, and while the dark-mode
+marker exists, expired or not (the operator types `/step-loop:dark off` first). A
+verifier dispatch that cannot be counted (no repository, a detached `HEAD`, state it
+cannot read or write) is refused, while every other agent passes.
 
 Its limits:
 
 - It stops drift, not an agent set on getting round it: an agent with a shell could
   write the approval itself.
 - It sees only new dispatches with the Agent tool, not a continued verifier.
-- If the hook cannot run at all (the script or `bash` is missing, or it takes more than
-  30 seconds), Claude Code lets the dispatch through.
+- It counts on the branch of the repository that holds the session's current
+  directory. If that is another repository, one nested in the project for example, on
+  a branch not named `step-*`, verifiers go uncounted, even though the project itself
+  is on a step's branch.
+- If the hook cannot run at all (the script or `bash` is missing, or it takes more
+  than 30 seconds), Claude Code lets the dispatch through.
 - Any other commit on the step's branch after a failed round (one made by hand, or a
   branch made again from a newer integration branch) takes one failed round off the
   count. A branch name used again in the same clone keeps its old count.
 
 ## Step tiers
 
-A typo fix should not cost what a new feature does. `PLAN.md`'s status table can give a
-step a tier:
+A typo fix should not cost what a new feature does. `PLAN.md`'s status table can give
+a step a tier:
 
 | Tier | What runs |
 |---|---|
@@ -217,26 +231,40 @@ step a tier:
 | `trivial` | documentation only (`trivial_paths`): implementer, gate, CI and the orchestrator's read of the diff; no verifier |
 
 The operator sets tiers. Outside dark mode, the loop may suggest one and ask; in dark
-mode it never does. A lighter step moves to `full` by itself, on rules rather than
-judgement: a `trivial` step touching anything outside `trivial_paths`, a `lite` step
-over `tier_limits`, an existing test edited, a protected or decision file touched, a red
-gate, or a `lite` verify round that fails on anything but `test` and `doc` findings. The
-lighter attempt is stashed and the full loop starts fresh. Every rail holds in every
-tier. `COUNT.jsonl` records each step's `tier` and whether it escalated, so you can see
-whether lighter tiers let anything through.
+mode it never does. With `**` in `full_recheck_paths` every step is `full` from the
+start, and the loop suggests none.
+
+A lighter step moves to `full` by itself, on rules rather than judgement:
+
+- a `trivial` step touching anything outside `trivial_paths` but its own plan, or
+  changing something that is not documentation;
+- a `lite` step over `tier_limits`;
+- an existing test edited;
+- a protected, decision or generated file touched;
+- a path in `full_recheck_paths` changed;
+- a red gate;
+- the implementer's report that the step does not fit its tier;
+- a `lite` step's verify round that fails on anything but `test` and `doc` findings,
+  after red CI too.
+
+The lighter attempt is stashed and the full loop starts fresh. If the pull request is
+already open, its commits stay, and the full loop adds to them. Every rail holds in
+every tier. `COUNT.jsonl` records each step's `tier` and whether it escalated, so you
+can see whether lighter tiers let anything through.
 
 ## The count
 
 Each step's commit adds one line to `COUNT.jsonl`: the step's tier, each verify round
-with its verdict and its blocking findings by kind, why the loop stopped, what went to
-the operator, and each role's output and cache-read tokens (`null` when they cannot
-be read). A line may also have an `ext` object for the repository's own facts, which
-`check` accepts as it is. The format is [`skills/step/COUNT.md`](skills/step/COUNT.md);
-lines from before version 2 stay as they are.
+with its verdict and its blocking findings by kind, why the loop stopped, what went
+to the operator, and each role's output and cache-read tokens (`null` when they
+cannot be read). A line may also have an `ext` object for the repository's own facts,
+which `check` accepts as it is. The format is
+[`skills/step/COUNT.md`](skills/step/COUNT.md); lines from before version 2 stay as
+they are.
 
-To check the lines and to add them up, run the script with the path of a `COUNT.jsonl`
-(default: the one in the current directory), from a checkout of this repository or
-from the installed copy under `~/.claude/plugins/cache/`:
+To check the lines and to add them up, run the script with the path of a
+`COUNT.jsonl` (default: the one in the current directory), from a checkout of this
+repository or from the installed copy under `~/.claude/plugins/cache/`:
 
 ```
 python3 <step-loop>/scripts/count.py check [file]
@@ -261,12 +289,14 @@ loop:
   reversing it would touch. The step's pull request lists them too;
 - **parks** a step it may not decide (no recommendation; low confidence on a costly
   choice; a change to a `DECIDED` or `DARK` decision), and one that hits a hard stop
-  (four failed rounds, red CI after the fix attempt, a host action, a refusal). It
-  sets the step to `parked`, leaves its work on its branch, and moves on to the next
-  step that does not depend on it;
+  (four failed rounds, a verifier the hook refuses, red CI after the fix attempt, CI
+  that never starts, a merge refused because the head moved, a host action, a
+  refusal, a step this machine cannot verify). It sets the step to `parked`, leaves
+  its work on its branch, and moves on to the next step that does not depend on it;
 - **ends the run** on anything that makes the next step untrustworthy: a change to
   `STEP-LOOP.md` or the marker by a worker, a red gate on the integration branch, an
-  `unknown` fingerprint, failing `gh` authentication, a tree it cannot clean.
+  `unknown` fingerprint, failing `gh` authentication, a pull that is not a
+  fast-forward, a tree it cannot clean, scratch space it cannot free.
 
 Every rail holds in dark mode: no push to the protected branch, no force-push, no
 merge on red, nothing published, the read-only verifier and its fingerprint. Merges
@@ -291,6 +321,43 @@ and a `vX.Y.Z` tag move together. Marketplace entries currently track this
 repository's default branch, so `main` is the release channel: work happens on
 branches, and `main` moves only for a release.
 
+### Upgrading to 0.4.0
+
+Update between steps, not in the middle of one, because the round cap counts only
+rounds begun after the update:
+
+```
+claude plugin update step-loop@sandy-plugins
+```
+
+Then start a new session.
+
+It works if you change nothing: the one new setting has a default, and old
+`COUNT.jsonl` lines stay as they are.
+
+What is new without any change:
+
+- a hook refuses a fifth verifier after four failed rounds;
+- a fix to tests or documents alone gets a narrow recheck, on which the step may
+  merge;
+- a `lite` step that fails on `test` or `doc` findings alone is fixed and stays
+  `lite`;
+- new lines in `COUNT.jsonl` have version 2, even where `PLAN.md` describes
+  version 1.
+
+What to change. `/step-loop:init` proposes the first two; commit them to the
+integration branch.
+
+1. Take Markdown that is the product out of `trivial_paths` (without the key, the
+   default is `["*.md", "docs/**"]`). If it is in `docs_that_move`, name it in
+   `full_recheck_paths`.
+2. Name in `full_recheck_paths` the paths that always need the full loop, or `["**"]`
+   for neither narrow rechecks nor lighter tiers.
+3. Replace the format in `PLAN.md`'s "The count" with a pointer to
+   [`skills/step/COUNT.md`](skills/step/COUNT.md).
+4. Where a session allows only listed commands, allow the plugin's `scripts/count.py`
+   before a dark run, or it waits at a permission prompt.
+
 ## Moving from the gist
 
 Repositories set up from the `step-loop-bootstrap-prompt.md` gist have the loop in
@@ -312,22 +379,40 @@ fix arrives as a plugin update.
 
 ## What has been checked
 
-On Claude Code 2.1.348 (Linux, plugin loaded with `--plugin-dir`), with
-`tests/acceptance.sh`:
+With plugin 0.1.0 on Claude Code 2.1.348 (Linux, plugin loaded with `--plugin-dir`),
+with `tests/acceptance.sh`, and not repeated since (the agents' tools and models have
+not changed):
 
 - The verifier has no `Write`, `Edit` or `Agent` tool. Asked to write through the
   shell, it declined to write in the repository (two runs of two), and the tree was
   unchanged.
 - The `model` passed at dispatch overrides the agent's own: `step-loop:planner`
   dispatched with `haiku` resolved to a Haiku model.
-- A bare `/step` resolves to `/step-loop:step` when no other skill has that name.
-  The full name always works, and is the one to use if another plugin or the
-  repository has a `step` skill.
+- A bare `/step` resolves to `/step-loop:step` when no other skill has that name. The
+  full name always works, and is the one to use if another plugin or the repository
+  has a `step` skill.
 
-Not yet checked: `/step-loop:init` and a full `/step-loop:step` run, the
-`SubagentStop` hook in a live session (`bash tests/acceptance.sh hook`), the round
-cap's refusal in a logged-in session with permission prompts off
-(`bash tests/acceptance.sh cap`), and `tests/snapshot.sh` and `tests/narrow.sh` on macOS.
+For 0.4.0 on Claude Code 2.1.358 (Linux), with a local stand-in for the model service
+(the CLI, its permission modes and its hooks are real):
+
+- `tests/acceptance.sh cap`: a fifth verifier is refused with permission prompts off,
+  and another agent is not.
+- `tests/acceptance.sh hook`: the `SubagentStop` hook notes the planner's transcript.
+
+Earlier versions of `/step-loop:init` and `/step-loop:step` have run in real
+repositories, and 0.4.0 was itself built with 0.3.1.
+
+Still to be checked before 0.4.0 is released:
+
+- In a logged-in session, both new hooks: `bash tests/acceptance.sh hook` and
+  `bash tests/acceptance.sh cap`. The second shows whether the refusal holds there
+  with permission prompts off; if it does not, 0.4.0 waits for the operator's
+  decision.
+- The `macos` workflow, green on the commit to be released. Its last green run, on
+  2026-12-28, was from before `tests/escalation.sh`.
+
+Not checked, and not holding up the release: how the agents follow 0.4.0's new
+instructions in a live run, and GitHub refusing a merge because the head moved.
 
 ## Tests
 
@@ -335,8 +420,11 @@ cap's refusal in a logged-in session with permission prompts off
   calls; runs on Linux and macOS.
 - `bash tests/snapshot.sh`: the snapshot the loop takes of the working tree at each
   verify round, on a throwaway repository. No model calls.
-- `bash tests/narrow.sh`: the function that decides whether a recheck may be narrow, read
-  from the skill, on a throwaway repository. No model calls.
+- `bash tests/narrow.sh`: the function that decides whether a recheck may be narrow,
+  read from the skill, on a throwaway repository. No model calls.
+- `bash tests/escalation.sh`: the call that tells whether a `lite` or `trivial` step
+  changed a path in `full_recheck_paths`, read from the skill, on a throwaway
+  repository. No model calls.
 - `bash tests/count.sh`: `scripts/count.py` and the hook's command, on a throwaway
   repository with hand-written transcripts. No model calls.
 - `bash tests/round-cap.sh`: `scripts/round-cap.sh`, run through the hook's command,

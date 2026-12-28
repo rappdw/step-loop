@@ -18,7 +18,7 @@ real fault through, and records enough to show whether it worked.
 | 02 | A hook that enforces the round cap | 01 | | done |
 | 03 | Kinds of finding, a frozen mutation list, document claims | 01 | | done |
 | 04 | Narrow rechecks | 02, 03 | | done |
-| 05 | Init, upgrade notes and version 0.4.0 | 01a, 04 | | todo |
+| 05 | Init, upgrade notes and version 0.4.0 | 01a, 04 | | done |
 
 Tier is `full` (the default, if empty), `lite` (the implementer plans; a reduced
 verifier checks) or `trivial` (documentation only; no verifier). A lighter step
@@ -51,6 +51,7 @@ outside dark mode until the operator reviews it (`/step-loop:dark off`).
 | D9 | COUNT.jsonl lines carry a version number. Tokens are read from the workers' transcripts, output and cache reads apart, and are `null` when they cannot be read; the runtime's per-worker figure is never used, because it is a final context size and not spend. | DECIDED 2026-12-28 |
 | D10 | Instruction text (skill and agent files) is verified by reading, as "Conventions" below says. How agents act on it in a live session is reported as unverified and does not block a step. | DECIDED 2026-12-28 |
 | D11 | Before 0.4.0 is released, version 2 of COUNT.jsonl gains a `review` round kind, stop reasons for a question sent while the loop goes on, a reviewer that is unavailable and something that would be published outward, and an optional `ext` object that `check` does not interpret. Nothing in 0.4.0 writes them. | DECIDED 2026-12-28 |
+| D12 | A `lite` or `trivial` step that changes a path in `full_recheck_paths` moves up to `full`, like the other reasons a step escalates. So `["**"]` makes every step run in `full`. | DECIDED 2026-12-28 |
 
 ## The count
 
@@ -300,5 +301,8 @@ line in `skills/` or `agents/` that steps 01 to 04 left out of date.
 - *(reading)* The README's "What has been checked" is true. It lists what still has
   to be checked in a logged-in session before release: both new hooks, and D3 with
   permission prompts off.
+- *(reading)* D12 holds everywhere the skills, the README and the example describe
+  `full_recheck_paths` or what makes a step escalate, and init's template says what the
+  key does in every tier.
 - *(reading)* The README, the skills and the agents agree with each other and with
-  D1 to D9 and D11.
+  D1 to D9, D11 and D12.

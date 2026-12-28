@@ -16,9 +16,10 @@ Two rules hold throughout:
   them read-only, and the loop never changes them. Anything that belongs there is a
   host action you hand to the operator in Part 4.
 - **Never overwrite an existing file without the operator's say-so.** If
-  `STEP-LOOP.md` exists, this is a revision: show the operator what you would change
-  and write only what they accept. If `PLAN.md` exists, never rewrite it; at most add
-  a missing section the operator agrees to.
+  `STEP-LOOP.md` exists, this is a revision: show the operator what you would
+  change, including each key that the form in Part 3 has and the file lacks, and
+  write only what they accept. If `PLAN.md` exists, never rewrite it; at most add a
+  missing section the operator agrees to.
 
 ## Part 1. Inspect the repository
 
@@ -49,6 +50,20 @@ and do not run the test suite yet. Note, for each value, where you found it.
   the scripts that regenerate them (`regenerate`); where the operator's decisions
   live besides `PLAN.md` (decision records, named sections of the rules file:
   `operator_decisions`).
+- **What is only documentation, and what needs the most care.** Markdown can be the
+  product: instructions for agents (skills, agents, prompts, `CLAUDE.md`), the pages
+  of a documentation site, templates that are shipped. Keep those out of
+  `trivial_paths`, because a `trivial` step has no verifier and a change to these
+  paths alone may be verified by a narrow recheck. If one of them is in
+  `docs_that_move`, propose it for `full_recheck_paths` too. For `full_recheck_paths`,
+  also look for paths where a mistake costs much and the gate may miss it: database
+  migrations, access rules, encryption, payments, deployment and release scripts.
+  Propose only paths that exist, and few: a step that changes one runs the whole loop.
+  If you found none, propose `[]`. An entry that matches nothing is never reported, so
+  check that each prints something with this (in the last form, leave off any slash at
+  the entry's end):
+  `git ls-files -- ':(top)<entry>' ':(top,glob)<entry>' ':(top,glob)<entry>/**'`
+  Do not propose `*.md` there: it matches every step's own plan.
 - **An existing loop.** If `.claude/skills/step/SKILL.md` or
   `.claude/agents/step-*.md` exist, this repository ran the loop from the gist that
   this plugin replaces. Read them closely: they are the best source for every value
@@ -97,9 +112,12 @@ the answer. The list covers at least:
   real login), to carry as unverified in every step's report;
 - the models for the three agents (`opus`, `sonnet`, `opus` unless told otherwise),
   and for the reduced verifier of `lite` steps (`sonnet`);
-- step tiers: where the tests live (`test_paths`; propose what you found), which
-  paths hold only documentation (`trivial_paths`), and the size limits for a `lite`
-  step (`tier_limits`, 150 lines and 6 files unless told otherwise).
+- step tiers: where the tests live (`test_paths`; propose what you found); which
+  paths hold only documentation (`trivial_paths`), saying which Markdown you left out
+  because it is the product; which paths need the full loop (`full_recheck_paths`),
+  why each, and what a step that changes one costs (it runs `full`, with no narrow
+  recheck after that); and the size limits for a `lite` step (`tier_limits`, 150 lines
+  and 6 files unless told otherwise).
 
 **Then the real decisions, one at a time.** Ask each of these separately, after the
 list, with your proposed answer and its source, and wait for each answer before the
@@ -154,9 +172,13 @@ models:
   verifier: opus
   verifier_lite: sonnet          # the reduced verifier for lite steps
 tier_limits: {lines: 150, files: 6}  # a lite step bigger than this runs the full loop
-trivial_paths: ["*.md", "docs/**"]   # a trivial step may change only these (no verifier)
+# Documentation only, never Markdown that is the product. A trivial step (no verifier)
+# may change only these.
+trivial_paths: ["*.md", "docs/**"]
 test_paths: ["test/**", "tests/**"]  # editing an existing test here escalates a lite/trivial step
-full_recheck_paths: []           # a step that changes one of these never gets a narrow recheck
+# A step that changes one of these, whatever its tier, runs the full loop, with no
+# narrow recheck after that.
+full_recheck_paths: []
 fingerprint_ignored_paths: []    # gitignored paths the verifier must not change either
 unattended_log: .step-decisions/  # gitignored: the dark-mode marker and decision logs
 ---
@@ -201,8 +223,9 @@ the step is done. How to build it is the planner's job, written to
 
 Tier is `full` (the default, if empty), `lite` (the implementer plans; a reduced
 verifier checks) or `trivial` (documentation only; no verifier). A lighter step
-that turns out bigger moves to `full` by itself; only the operator sets a lighter
-tier, though the loop may suggest one when they are present.
+that turns out bigger, or changes a path in `full_recheck_paths`, moves to `full` by
+itself; only the operator sets a lighter tier, though the loop may suggest one when
+they are present.
 
 Status is `todo`, `done`, or `parked` (set in dark mode when a step needs the
 operator; the operator sets it back to `todo`). A step inserted later takes a letter suffix (`07a`) so
@@ -294,9 +317,12 @@ values and that the table should go, or be kept identical to it.
      new one is optional and gives the orchestrator a clean context, which helps
      on a long run such as a dark night.
 4. Tell the operator how the loop behaves, so that nothing surprises them:
-   - It stops and asks on a change to an operator decision, four failed verify
-     rounds, a red or missing CI run, a host action, a model's refusal, or a change
-     to `STEP-LOOP.md` during a run.
+   - It stops and asks on: a choice that is the operator's, four failed verify
+     rounds, a verifier the round cap's hook refuses, a red or missing CI run, a
+     merge refused because the branch's head moved, a host action, a model's
+     refusal, a step this machine cannot verify, a change a worker made to
+     `STEP-LOOP.md` or the dark-mode marker, and anything else that makes the next
+     step untrustworthy.
    - It never touches the protected branch. The operator promotes the integration
      branch to it, when they choose.
    - `/step-loop:dark on` (only the operator can type it) is for when they will be
