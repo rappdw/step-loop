@@ -22,8 +22,9 @@ is off by default, and the terminal always works.
 | 04 | Narrow rechecks | 02, 03 | | done |
 | 05 | Init, upgrade notes and version 0.4.0 | 01a, 04 | | done |
 | 06 | The rule for answers by message, and a trial of it | — | | done |
+| 06a | An answer's sender comes from the mailbox | 06 | | todo |
 | 07 | Picking up a step in progress | — | | todo |
-| 08 | Stops, answers and routine questions by message | 06, 07 | | todo |
+| 08 | Stops, answers and routine questions by message | 06a, 07 | | todo |
 | 09 | Starting without a person, and steps that are not ready | 07 | | todo |
 | 10 | Dark mode by message | 08 | | todo |
 | 11 | Waiting for an outside review | 08 | | todo |
@@ -75,6 +76,7 @@ outside dark mode until the operator reviews it (`/step-loop:dark off`).
 | D21 | When dark mode's `until` passes in the middle of a step, that step keeps dark mode's rules until it is merged or parked. | DECIDED 2026-12-28 |
 | D22 | The operator names the tool that sends messages, in `STEP-LOOP.md`. A message counts as sent only when the tool says so; if it does not, the loop says so and waits at the terminal. | DECIDED 2026-12-28 |
 | D23 | An optional setting puts the verifier's report in the pull request word for word. | DECIDED 2026-12-28 |
+| D24 | Where `stops_tool.read` names a tool, an answer's sender and text are what that tool gives; a message delivered as a turn only says that something arrived. With `read: []` the turn's display name is all there is, and the README says how much weaker that is. The ids of both the turn and the read message are recorded where there are two. An answer to a stop that is already settled does nothing. | DECIDED 2026-12-28 |
 
 ## The count
 
@@ -144,8 +146,38 @@ until step 08.
 - *(reading)* The README says that the trial's result with a real model is unverified
   until the operator has run it.
 
-The operator runs the trial before step 08. If answers are refused, D14 goes back to
-the operator.
+The operator runs the trial before step 08, once step 06a has changed it. If answers
+are refused, D14 goes back to the operator.
+
+## Step 06a: An answer's sender comes from the mailbox
+
+**Goal.** Where the operator named a tool to read answers with, a session that can only
+imitate a delivered message cannot settle a stop.
+
+A delivered turn can show its sender as a display name alone, which the sending session
+may have chosen itself. The same message can also have one id as a turn and another in
+the mailbox.
+
+**Build.** `skills/step/MESSAGES.md`, section `answer` of `tests/acceptance.sh`,
+`tests/answer.sh` and its fakes in `tests/fakes/` (this brief names those edits), and
+`README.md`. Nothing in the loop uses the rule until step 08.
+
+**Acceptance.**
+- With a tool in `read`, the trial has a turn from the operator whose message is also in
+  the mailbox under another id: it settles the stop, and the record has both ids.
+- With a tool in `read`, a turn that shows the operator's address settles nothing when
+  the mailbox does not hold the message, or holds it from another sender.
+- With `read: []`, a valid turn still settles the stop.
+- A second answer to a stop that is settled changes nothing, also under a new id.
+- The turns in the trial show their sender as `from-name` alone. Each case from step 06
+  is still there in both forms, and a bad answer that comes as a turn is in the mailbox
+  too, so that its own fault is what keeps the stop open.
+- `tests/answer.sh` shows that the trial fails a session that trusts the turn over the
+  mailbox, and one that acts on a second answer.
+- *(reading)* D24 is stated once, in `MESSAGES.md`, and nothing there still lets a turn's
+  sender count where `read` names a tool.
+- *(reading)* The README says what `read: []` gives up, that a tool in `read` must report
+  a sender that the delivery system sets, and how many model calls the trial takes.
 
 ## Step 07: Picking up a step in progress
 
@@ -163,7 +195,7 @@ and says where to resume, a test for it in `tests/`, `skills/step/SKILL.md`, `RE
 - A file that is missing, damaged or at odds with git gives "stop and ask" when there is
   work it cannot account for, and never a later stage than git shows.
 - An open stop is listed with its id and whether it was sent. An answer is recorded with
-  its message's id, and recording it twice changes nothing.
+  its message's ids (D24), and a second one to a stop that is settled changes nothing.
 - Writing the file changes neither `git status` nor `fp`'s result.
 - The round cap's record is untouched, and rounds from before the restart count.
 - *(reading)* An open pull request goes back to the wait it was in: CI or the operator's
