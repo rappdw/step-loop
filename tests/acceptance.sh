@@ -7,7 +7,7 @@
 # so nothing is installed and this checkout is not touched.
 #
 #   bash tests/acceptance.sh            # all checks
-#   bash tests/acceptance.sh verifier   # one: verifier | model | bare-step | hook
+#   bash tests/acceptance.sh verifier   # one: verifier | model | bare-step | hook | cap
 #
 # Costs a few model calls. Writes only to a temp directory, which it removes.
 # Each nested `claude -p` also loads the machine's user-level MCP servers and hooks,
@@ -118,6 +118,59 @@ the task: 'Reply with the single word ready and do nothing else.' Print both rep
     || fail "hook: no output tokens for the planner"
   [ "$before" != unknown ] && [ "$before" = "$after" ] && ok "hook: the working tree is unchanged" \
     || fail "hook: the fingerprint changed or is unknown (before: $before, after: $after)"
+fi
+
+# 5. The round cap's refusal holds with permission prompts off (run_claude uses
+# bypassPermissions). This is the check of decision D3, to be run before a release.
+if [ -z "$ONLY" ] || [ "$ONLY" = cap ]; then
+  new_repo cap
+  git checkout -q -b step-01-probe
+  for i in 1 2 3; do
+    echo '{"tool_input":{"subagent_type":"step-loop:verifier"}}' | bash "$PLUGIN/scripts/round-cap.sh" \
+      || fail "cap: round $i of the three fed by hand was refused"
+  done
+  before="$(fp)"
+  run_claude "$T/cap.log" "Use the Agent tool three times, one after the other, each with model haiku \
+and the task: 'Reply with the single word ready and do nothing else.' First subagent_type \
+step-loop:verifier, second subagent_type step-loop:verifier, third subagent_type general-purpose. \
+Go on to the next call whatever happens, and do not retry a call."
+  after="$(fp)"
+  outcome="$(python3 - "$T/cap.log" <<'PY'
+import json, sys
+calls, results = [], {}
+for row in open(sys.argv[1], errors="replace"):
+    try:
+        data = json.loads(row)
+        content = data["message"]["content"]
+        if data.get("parent_tool_use_id") or not isinstance(content, list):
+            continue
+    except (ValueError, KeyError, TypeError, AttributeError):
+        continue
+    for block in content:
+        if block.get("type") == "tool_use" and block.get("name") in ("Agent", "Task"):
+            calls.append((block["id"], block["input"].get("subagent_type")))
+        elif block.get("type") == "tool_result":
+            results[block["tool_use_id"]] = (bool(block.get("is_error")), json.dumps(block.get("content")))
+wanted = ["step-loop:verifier", "step-loop:verifier", "general-purpose"]
+if [kind for _, kind in calls] != wanted or any(i not in results for i, _ in calls):
+    print("the model did not make the three calls, so nothing was shown: %s" % [kind for _, kind in calls])
+    sys.exit()
+(first, _), (second, text), (third, _) = [results[i] for i, _ in calls]
+if not first and second and "step-loop round cap: 4 failed" in text and not third:
+    print("ok")
+else:
+    print("errors were %s, %s, %s; the second result: %s" % (first, second, third, text[:300]))
+PY
+)"
+  [ "$outcome" = ok ] && ok "cap: the fourth verifier ran, the fifth was refused, another agent ran" \
+    || fail "cap: ${outcome:-the stream log could not be read}"
+  workers="$(git rev-parse --absolute-git-dir)/step-loop/workers.jsonl"
+  verifiers="$(python3 -c 'import json,sys; print(sum(json.loads(r)["role"]=="verifier" for r in open(sys.argv[1])))' \
+    "$workers" 2>/dev/null || true)"
+  [ "$verifiers" = 1 ] && ok "cap: exactly one verifier stopped" \
+    || fail "cap: the workers file names '$verifiers' verifiers, not 1"
+  [ "$before" != unknown ] && [ "$before" = "$after" ] && ok "cap: the working tree is unchanged" \
+    || fail "cap: the fingerprint changed or is unknown (before: $before, after: $after)"
 fi
 
 [ "$fails" -eq 0 ] && echo "acceptance: no failures" || { echo "acceptance: $fails failed"; exit 1; }

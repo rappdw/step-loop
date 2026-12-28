@@ -45,6 +45,8 @@ All three skills run only when you type them; Claude does not start them on its 
 | Agent | `step-loop:implementer` | Builds the plan, runs the gate to green. Does not commit. |
 | Agent | `step-loop:verifier` | Judges the working tree against the plan and the criteria. No file-editing tools. |
 | Hook | `SubagentStop` | Notes where each worker's transcript is, inside the git directory. Acts only for step-loop's workers on a `step-*` branch. |
+| Hook | `PreToolUse` | Refuses a fifth verifier after four failed rounds. Acts only for step-loop's verifier, on a `step-*` branch. |
+| Script | `scripts/round-cap.sh` | What that hook runs; also records the operator's approval of more rounds. |
 | Script | `scripts/count.py` | Checks and adds up `COUNT.jsonl`, and reads the workers' token use from their transcripts. |
 
 ## Per-repository settings: `STEP-LOOP.md`
@@ -123,6 +125,31 @@ inside a nested repository, are not seen.
 A plugin agent cannot carry its own hooks, and a hook that guessed whether a shell
 command writes would be a blocklist over shell syntax, so there is no such guard.
 
+### The round cap
+
+A step stops after four failed verify rounds. The skill says so, and a `PreToolUse`
+hook holds the orchestrator to it: `scripts/round-cap.sh` notes each dispatch of
+`step-loop:verifier` on a `step-*` branch, in the git directory (nothing in the
+working tree changes), and refuses the next one once four rounds have failed. It does
+not see verdicts: a round counts as failed if no commit followed it before the next
+one, so an interrupted round counts too. The commit that parks a step does not count
+as one. When the operator asks for more rounds, the orchestrator records the number
+with their words; that is refused before the cap is reached, and while the dark-mode
+marker exists, expired or not (the operator types `/step-loop:dark off` first). A
+verifier dispatch that cannot be counted (no repository, a detached `HEAD`, state it
+cannot read or write) is refused, while every other agent passes.
+
+Its limits:
+
+- It stops drift, not an agent set on getting round it: an agent with a shell could
+  write the approval itself.
+- It sees only new dispatches with the Agent tool, not a continued verifier.
+- If the hook cannot run at all (the script or `bash` is missing, or it takes more
+  than 30 seconds), Claude Code lets the dispatch through.
+- Any other commit on the step's branch after a failed round (one made by hand, or a
+  branch made again from a newer integration branch) takes one failed round off the
+  count. A branch name used again in the same clone keeps its old count.
+
 ## Step tiers
 
 A typo fix should not cost what a new feature does. `PLAN.md`'s status table can give
@@ -160,8 +187,9 @@ python3 <step-loop>/scripts/count.py check [file]
 python3 <step-loop>/scripts/count.py report [file]
 ```
 
-The script and the hook need `python3`. Without it the loop still runs, the lines are
-not checked, and tokens are `null`.
+`count.py` and the `SubagentStop` hook need `python3`. Without it the loop still
+runs, the lines are not checked, and tokens are `null`. The round cap does not need
+it.
 
 ## Dark mode
 
@@ -241,8 +269,10 @@ On Claude Code 2.1.348 (Linux, plugin loaded with `--plugin-dir`), with
   repository has a `step` skill.
 
 Not yet checked: `/step-loop:init` and a full `/step-loop:step` run, the
-`SubagentStop` hook in a live session (`bash tests/acceptance.sh hook`), and
-`tests/fingerprint.sh` and `tests/count.sh` on macOS.
+`SubagentStop` hook in a live session (`bash tests/acceptance.sh hook`), the round
+cap's refusal in a logged-in session with permission prompts off
+(`bash tests/acceptance.sh cap`), and `tests/fingerprint.sh`, `tests/count.sh` and
+`tests/round-cap.sh` on macOS.
 
 ## Tests
 
@@ -250,7 +280,9 @@ Not yet checked: `/step-loop:init` and a full `/step-loop:step` run, the
   calls; runs on Linux and macOS.
 - `bash tests/count.sh`: `scripts/count.py` and the hook's command, on a throwaway
   repository with hand-written transcripts. No model calls.
-- `bash tests/acceptance.sh [verifier|model|bare-step|hook]`: needs a logged-in
+- `bash tests/round-cap.sh`: `scripts/round-cap.sh`, run through the hook's command,
+  on a throwaway repository with hand-written hook input. No model calls.
+- `bash tests/acceptance.sh [verifier|model|bare-step|hook|cap]`: needs a logged-in
   `claude -p` that the shell running it can see (`CLAUDE_CODE_OAUTH_TOKEN`, or a
   logged-in `HOME`; inside a sandbox the login may live only in the parent `claude`
   process). Loads this checkout with `--plugin-dir` in a throwaway repository, and

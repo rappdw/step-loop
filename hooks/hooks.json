@@ -1,6 +1,14 @@
 {
-  "description": "step-loop: note where each step-loop worker's transcript is, for the count",
+  "description": "step-loop: note where each step-loop worker's transcript is, for the count, and refuse a verifier past the round cap",
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/round-cap.sh\"", "timeout": 30 }
+        ]
+      }
+    ],
     "SubagentStop": [
       {
         "matcher": "^step-loop:(planner|implementer|verifier)$",

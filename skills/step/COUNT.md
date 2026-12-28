@@ -48,7 +48,7 @@ more. Times are UTC, written exactly as above.
 | Stop reason | The loop stopped for |
 |---|---|
 | `decision` | a choice that was the operator's: a planner's question, a changed decision |
-| `round_cap` | four failed verify rounds |
+| `round_cap` | the round cap: four verify rounds that failed or never finished |
 | `ci_red` | a failed CI run |
 | `ci_absent` | no CI run for the commit |
 | `host_action` | something only the operator can apply |
