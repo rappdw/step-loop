@@ -175,8 +175,9 @@ through.
 Each step's commit adds one line to `COUNT.jsonl`: the step's tier, each verify round
 with its verdict and its blocking findings by kind, why the loop stopped, what went to
 the operator, and each role's output and cache-read tokens (`null` when they cannot
-be read). The format is [`skills/step/COUNT.md`](skills/step/COUNT.md); lines from
-before version 2 stay as they are.
+be read). A line may also have an `ext` object for the repository's own facts, which
+`check` accepts as it is. The format is [`skills/step/COUNT.md`](skills/step/COUNT.md);
+lines from before version 2 stay as they are.
 
 To check the lines and to add them up, run the script with the path of a `COUNT.jsonl`
 (default: the one in the current directory), from a checkout of this repository or

@@ -15,13 +15,16 @@ import sys
 
 ROLES = ("planner", "implementer", "verifier")
 TIERS = ("full", "lite", "trivial")
-ROUND_KINDS = ("full", "recheck", "lite")
+VERIFIER_KINDS = ("full", "recheck", "lite")
+ROUND_KINDS = VERIFIER_KINDS + ("review",)
 FINDINGS = ("behaviour", "test", "doc", "rule")
 VERDICTS = ("PASS", "FAIL")
 STOPS = ("decision", "round_cap", "ci_red", "ci_absent", "host_action", "refusal",
-         "settings_changed", "unverifiable", "operator", "other")
+         "settings_changed", "unverifiable", "operator", "question_sent", "review_unavailable",
+         "publish", "other")
 KEYS = ("v", "step", "title", "tier", "escalated", "rounds", "stops", "human_items",
         "dark_items", "started", "finished", "tokens")
+OPTIONAL_KEYS = ("ext",)
 ROUND_KEYS = ("kind", "verdict", "blocking", "repeats")
 TOKEN_KEYS = ("output", "cache_read")
 CAP = 4
@@ -156,12 +159,12 @@ def show(value):
     return ascii(value)
 
 
-def key_faults(value, keys, where):
-    """Faults unless `value` is an object with exactly `keys`."""
+def key_faults(value, keys, where, optional=()):
+    """Faults unless `value` is an object with all of `keys`, and no others but `optional`."""
     if not isinstance(value, dict):
         return [f"{where}not an object"]
     return ([f"{where}missing key {k}" for k in keys if k not in value]
-            + [f"{where}unknown key {show(k)}" for k in value if k not in keys])
+            + [f"{where}unknown key {show(k)}" for k in value if k not in keys + optional])
 
 
 def count_faults(value, keys, where):
@@ -204,9 +207,18 @@ def round_faults(number, one):
     return found
 
 
+def is_review(one):
+    """Whether a round is a review from outside the loop, not the verifier's. Takes any value."""
+    return isinstance(one, dict) and one.get("kind") == "review"
+
+
+def passed(one):
+    return isinstance(one, dict) and one.get("verdict") == "PASS"
+
+
 def faults(line):
     """What is wrong with one version 2 line, apart from a repeated step."""
-    found = key_faults(line, KEYS, "")
+    found = key_faults(line, KEYS, "", OPTIONAL_KEYS)
     if found:
         return found
     for key in ("step", "title"):
@@ -237,8 +249,13 @@ def faults(line):
         for number, one in enumerate(rounds, 1):
             found += round_faults(number, one)
             fails += isinstance(one, dict) and one.get("verdict") == "FAIL"
-        if not isinstance(rounds[-1], dict) or rounds[-1].get("verdict") != "PASS":
+        verifier = [one for one in rounds if not is_review(one)]
+        if not verifier and line["tier"] != "trivial":
+            found.append("no verifier round, and the tier is not trivial")
+        if not passed(rounds[-1]):
             found.append("the last round is not a PASS")
+        if is_review(rounds[-1]) and verifier and not passed(verifier[-1]):
+            found.append("the last verifier round is not a PASS")
 
     stops = line["stops"]
     if not isinstance(stops, list):
@@ -253,6 +270,8 @@ def faults(line):
         for role in ROLES:
             if line["tokens"].get(role) is not None:
                 found += count_faults(line["tokens"][role], TOKEN_KEYS, f"tokens: {role}: ")
+    if "ext" in line and not isinstance(line["ext"], dict):
+        found.append("ext is not an object")
     return found
 
 
@@ -314,24 +333,33 @@ def share(part, whole):
     return f"{part} of {whole} ({100 * part / whole:.1f}%)" if whole else "none"
 
 
+def findings(rounds):
+    return ("blocking findings: "
+            + ", ".join(f"{k} {sum(r['blocking'][k] for r in rounds)}" for k in FINDINGS)
+            + f"; repeats {sum(r['repeats'] for r in rounds)}")
+
+
 def report(path="COUNT.jsonl"):
     scanned = scan(path)
     lines = [line for _, line, found, version_1 in scanned if not found and not version_1]
     old = sum(version_1 for *_, version_1 in scanned)
     bad = sum(bool(found) for _, _, found, _ in scanned)
-    verified = [line for line in lines if line["rounds"]]
-    first = [line["rounds"][0] for line in verified]
-    rounds = [one for line in verified for one in line["rounds"]]
+    by_step = [[one for one in line["rounds"] if not is_review(one)] for line in lines]
+    verified = [mine for mine in by_step if mine]
+    first = [mine[0] for mine in verified]
+    rounds = [one for mine in verified for one in mine]
+    reviews = [one for line in lines for one in line["rounds"] if is_review(one)]
     test_alone = sum(r["verdict"] == "FAIL" and [k for k in FINDINGS if r["blocking"][k]] == ["test"]
                      for r in first)
     print(f"steps counted: {len(lines)} (left out: {old} from version 1, {bad} with faults)")
     print(f"passed round 1: {share(sum(r['verdict'] == 'PASS' for r in first), len(first))}")
     print(f"failed round 1 on test findings alone: {share(test_alone, len(first))}")
     print("verify rounds per step: " + (f"{len(rounds) / len(verified):.2f}" if verified else "none"))
-    print("rounds: " + ", ".join(f"{k} {sum(r['kind'] == k for r in rounds)}" for k in ROUND_KINDS))
-    print("blocking findings: "
-          + ", ".join(f"{k} {sum(r['blocking'][k] for r in rounds)}" for k in FINDINGS)
-          + f"; repeats {sum(r['repeats'] for r in rounds)}")
+    print("rounds: " + ", ".join(f"{k} {sum(r['kind'] == k for r in rounds)}" for k in VERIFIER_KINDS))
+    print(findings(rounds))
+    if reviews:
+        print(f"reviews: {len(reviews)}, {sum(r['verdict'] == 'FAIL' for r in reviews)} failed; "
+              + findings(reviews))
     for role in ROLES:
         known = [line["tokens"][role] for line in lines if line["tokens"][role] is not None]
         output, cached = (sum(k[key] for k in known) if known else "none" for key in TOKEN_KEYS)
