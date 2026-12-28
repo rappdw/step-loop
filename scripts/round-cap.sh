@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# The round cap of /step-loop:step, enforced outside the model.
+#
+#   round-cap.sh                        PreToolUse hook: hook input on stdin. Exit 2 refuses the dispatch.
+#   round-cap.sh approve <n> <words>    record the operator's go for <n> more rounds
+#
+# It counts dispatches of step-loop:verifier per step branch, in the git directory, so
+# nothing appears in the working tree. The loop commits only after a PASS (or to park a
+# step), so a round failed if no commit followed it before the next one.
+# Any other agent, and any branch not named step-*, passes straight through.
+#
+# If this script cannot be parsed, bash exits 2 and every agent is refused: keep the part
+# before the pass-through decision small, and all of it valid for bash 3.2.
+CAP=4
+LC_ALL=C
+
+die() { echo "step-loop round cap: $*" >&2; exit 2; }
+
+if [ $# -eq 0 ]; then
+  # Bash builtins only up to the decision: other agents must pass even with nothing on PATH.
+  input=""
+  IFS= read -r -d '' input
+  # In JSON, a quote inside a string is escaped, so prompt text cannot match this.
+  re='"subagent_type"[[:space:]]*:[[:space:]]*"([^"]*)"'
+  [[ $input =~ $re ]] || exit 0
+  # Claude Code also resolves other spellings (case, spaces, _, -, dashes) to the verifier.
+  name=${BASH_REMATCH[1]}
+  name=${name//\\t/}
+  name=${name//\\n/}
+  name=${name//\\r/}
+  name=${name//\\f/}
+  name=${name//\\u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]/}  # a vertical tab, for one
+  name=${name//[^a-zA-Z0-9:]/}
+  shopt -s nocasematch
+  [[ $name == steploop:verifier ]] || exit 0
+  shopt -u nocasematch
+elif [ "$1" != approve ] || [ $# -gt 3 ]; then
+  die "usage: round-cap.sh (hook input on stdin), or round-cap.sh approve <n> '<the operator's words>'"
+fi
+
+# From here on, fail closed.
+top=$(git rev-parse --show-toplevel 2>/dev/null) ||
+  top=$(git -C "${CLAUDE_PROJECT_DIR:-/nonexistent}" rev-parse --show-toplevel 2>/dev/null) ||
+  die "not in a git repository (or git cannot be run), so the rounds cannot be counted"
+cd "$top" || die "cannot enter $top"
+# The full ref: the short name of a branch that shares it with a tag is heads/<name>.
+ref=$(git symbolic-ref --quiet HEAD 2>/dev/null) ||
+  die "HEAD is detached, so there is no branch to count on. Check out the step's branch."
+branch=${ref#refs/heads/}
+case $branch in
+  step-*) ;;
+  *) [ $# -eq 0 ] && exit 0; die "not on a step branch (step-NN-<slug>), nothing recorded" ;;
+esac
+
+if [ $# -gt 0 ]; then
+  log=""
+  if [ -e STEP-LOOP.md ] || [ -L STEP-LOOP.md ]; then
+    [ -f STEP-LOOP.md ] && [ -r STEP-LOOP.md ] || die "cannot read STEP-LOOP.md, nothing recorded"
+    while IFS= read -r line || [ -n "$line" ]; do
+      case $line in
+        unattended_log:*)
+          log=${line#unattended_log:}
+          log=${log//$'\r'/}
+          log=${log%%[[:space:]]#*}
+          log=${log//[\"\']/}
+          log=${log#"${log%%[![:space:]]*}"}
+          log=${log%"${log##*[![:space:]]}"}
+          break ;;
+      esac
+    done < STEP-LOOP.md || die "cannot read STEP-LOOP.md, nothing recorded"
+  fi
+  log=${log:-.step-decisions/}
+  # The second form is <unattended_log>DARK taken literally, for a setting without the /.
+  for marker in "${log%/}/DARK" "${log}DARK"; do
+    [ ! -e "$marker" ] && [ ! -L "$marker" ] ||
+      die "the dark-mode marker ($marker) exists, even if it has expired, so no approval is recorded." \
+        "An operator who is back types /step-loop:dark off first; until then, park the step."
+  done
+  [[ ${2:-} =~ ^[1-9]$ ]] || die "approve needs a number of rounds from 1 to 9"
+  [[ ${3:-} == *[![:space:]]* ]] || die "approve needs the operator's words"
+fi
+
+# The newest commit that is not a parking commit: parking a step is not a PASS.
+now=$(git rev-list -1 --basic-regexp --invert-grep --grep='^step [^:]*: parked: ' HEAD 2>/dev/null) &&
+  [ -n "$now" ] || die "there is no commit to record on $branch, so the rounds cannot be counted"
+gitdir=$(git rev-parse --absolute-git-dir 2>/dev/null) || die "cannot find the git directory"
+dir=$gitdir/step-loop
+mkdir -p "$dir" 2>/dev/null || die "cannot write $dir"
+rounds=$dir/rounds
+approvals=$dir/approvals
+for f in "$rounds" "$approvals"; do
+  if [ -e "$f" ] || [ -L "$f" ]; then
+    [ -f "$f" ] && [ -r "$f" ] || die "$f is not a readable file. The operator has to look at it."
+  fi
+done
+
+# A round failed if the branch's next row holds the same commit, or, for its last row, if
+# that is still the newest commit. A last row without a newline is still a row.
+round_row=$'^(step-[^ \t]*)\t([0-9a-f]{40,64})$'
+approval_row=$'^(step-[^ \t]*)\t([1-9])\t[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\t.+$'
+failed=0 prev="" rounds_open=""
+if [ -e "$rounds" ]; then
+  while IFS= read -r line || { [ -n "$line" ] && rounds_open=$'\n'; }; do
+    [[ $line =~ $round_row ]] || die "$rounds holds a line it should not. The operator has to look at it."
+    if [ "${BASH_REMATCH[1]}" = "$branch" ]; then
+      if [ "${BASH_REMATCH[2]}" = "$prev" ]; then failed=$((failed + 1)); fi
+      prev=${BASH_REMATCH[2]}
+    fi
+  done < "$rounds" || die "cannot read $rounds"
+  if [ "$now" = "$prev" ]; then failed=$((failed + 1)); fi
+fi
+limit=$CAP approvals_open=""
+if [ -e "$approvals" ]; then
+  while IFS= read -r line || { [ -n "$line" ] && approvals_open=$'\n'; }; do
+    [[ $line =~ $approval_row ]] || die "$approvals holds a line it should not. The operator has to look at it."
+    if [ "${BASH_REMATCH[1]}" = "$branch" ]; then limit=$((limit + BASH_REMATCH[2])); fi
+  done < "$approvals" || die "cannot read $approvals"
+fi
+
+if [ $# -eq 0 ]; then
+  [ "$failed" -lt "$limit" ] || die "$failed failed verify rounds on $branch, and the limit is $limit." \
+    "Do not dispatch another verifier. Stop and bring the findings to the operator; in dark mode, park the step." \
+    "A round that was started and never finished counts as failed: say so if that happened." \
+    "Only the operator can allow more rounds."
+  { printf '%s%s\t%s\n' "$rounds_open" "$branch" "$now" >> "$rounds"; } 2>/dev/null ||
+    die "cannot write $rounds, so this round cannot be counted"
+else
+  # Without this a repeated command would add up to more than the operator said.
+  [ "$failed" -ge "$limit" ] ||
+    die "$branch has $failed failed rounds and the limit is $limit: there is nothing to approve yet"
+  words=${3//[$'\n\r\t']/ }
+  when=$(date -u +%Y-%m-%dT%H:%M:%SZ) || die "cannot read the time, nothing recorded"
+  { printf '%s%s\t%s\t%s\t%s\n' "$approvals_open" "$branch" "$2" "$when" "$words" >> "$approvals"; } 2>/dev/null ||
+    die "cannot write $approvals, nothing recorded"
+  echo "step-loop round cap: $branch: $2 more rounds, limit now $((limit + $2))"
+fi
+exit 0
