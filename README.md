@@ -399,20 +399,14 @@ For 0.4.0 on Claude Code 2.1.358 (Linux), with a local stand-in for the model se
   and another agent is not.
 - `tests/acceptance.sh hook`: the `SubagentStop` hook notes the planner's transcript.
 
+Both also passed for 0.4.0 in a logged-in session, with a real model. The rest of the
+tests passed on Linux and macOS (the `gate` and `macos` workflows).
+
 Earlier versions of `/step-loop:init` and `/step-loop:step` have run in real
 repositories, and 0.4.0 was itself built with 0.3.1.
 
-Still to be checked before 0.4.0 is released:
-
-- In a logged-in session, both new hooks: `bash tests/acceptance.sh hook` and
-  `bash tests/acceptance.sh cap`. The second shows whether the refusal holds there
-  with permission prompts off; if it does not, 0.4.0 waits for the operator's
-  decision.
-- The `macos` workflow, green on the commit to be released. Its last green run, on
-  2026-12-28, was from before `tests/escalation.sh`.
-
-Not checked, and not holding up the release: how the agents follow 0.4.0's new
-instructions in a live run, and GitHub refusing a merge because the head moved.
+Not checked: how the agents follow 0.4.0's new instructions in a live run, and GitHub
+refusing a merge because the head moved.
 
 ## Tests
 
