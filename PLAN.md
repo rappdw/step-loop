@@ -17,7 +17,7 @@ real fault through, and records enough to show whether it worked.
 | 01a | Room in COUNT.jsonl for reviews and a repository's own facts | 01 | | done |
 | 02 | A hook that enforces the round cap | 01 | | done |
 | 03 | Kinds of finding, a frozen mutation list, document claims | 01 | | done |
-| 04 | Narrow rechecks | 02, 03 | | todo |
+| 04 | Narrow rechecks | 02, 03 | | done |
 | 05 | Init, upgrade notes and version 0.4.0 | 01a, 04 | | todo |
 
 Tier is `full` (the default, if empty), `lite` (the implementer plans; a reduced
@@ -277,6 +277,10 @@ gets a narrow round, which meets D2 and keeps the round count simple.
 - *(reading)* The merge command names the commit that CI passed
   (`--match-head-commit`), so that nothing pushed later is merged with it.
 - *(reading)* The tier table refers to items "above", where they are.
+- `full_recheck_paths: ["**"]` turns narrow rounds off for a repository: the block answers
+  "full" whatever changed, a file at the top level included. The README says so.
+- *(reading)* When a step merges on a narrow PASS, its pull request carries the last full
+  round's report beside the recheck's.
 
 ## Step 05: Init, upgrade notes and version 0.4.0
 

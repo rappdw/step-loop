@@ -156,6 +156,7 @@ models:
 tier_limits: {lines: 150, files: 6}  # a lite step bigger than this runs the full loop
 trivial_paths: ["*.md", "docs/**"]   # a trivial step may change only these (no verifier)
 test_paths: ["test/**", "tests/**"]  # editing an existing test here escalates a lite/trivial step
+full_recheck_paths: []           # a step that changes one of these never gets a narrow recheck
 fingerprint_ignored_paths: []    # gitignored paths the verifier must not change either
 unattended_log: .step-decisions/  # gitignored: the dark-mode marker and decision logs
 ---

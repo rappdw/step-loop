@@ -48,8 +48,8 @@ agent's own default (and `verifier_lite`: `sonnet`); `fingerprint_ignored_paths:
 `tier_limits: {lines: 150, files: 6}`; `trivial_paths: ["*.md", "docs/**"]`;
 `test_paths: ["test/**", "tests/**", "spec/**", "**/__tests__/**",
 "**/*_test.*", "**/test_*.*", "**/*.test.*", "**/*.spec.*"]`;
-`unattended_log: .step-decisions/` (the gitignored directory that holds the
-dark-mode marker and decision logs; below, `<unattended_log>`).
+`full_recheck_paths: []`; `unattended_log: .step-decisions/` (the gitignored directory
+that holds the dark-mode marker and decision logs; below, `<unattended_log>`).
 
 ## Rules that hold for the whole run
 
@@ -143,13 +143,14 @@ reply except what this skill says to pass on.
 The verifier gets the following, and nothing else, in every round:
 
 - the step number and the plan's path;
-- the tier `lite`, only in the reduced round that "**`lite`**" under "Step tiers"
-  describes. Every other round is `full` and gets no tier, the round after red CI on a
-  `lite` or `trivial` step too;
+- the kind of round, unless it is `full`: the tier `lite` in the reduced round that
+  "**`lite`**" under "Step tiers" describes, or the word `narrow` in a narrow round
+  (item 3). The round after red CI on a `lite` or `trivial` step is `full` too;
 - the `BLOCKING` list of each earlier round, as its verifier wrote it, with the round's
   number, and not a word about what was done since;
-- if the plan's mutation list is frozen (item 3), `git diff <tree in its heading> <this
-  round's snap>`, or `unknown` if either of them is.
+- in a narrow round, `git diff <the last round's snap> <this round's snap>`. In any
+  other, if the plan's mutation list is frozen (item 3), `git diff <tree in its heading>
+  <this round's snap>`, or `unknown` if either of them is.
 
 So it never gets the implementer's reply, what you found yourself, or your view of the
 work.
@@ -182,9 +183,10 @@ escalates.
    your own, have the implementer record it in the plan under "Orchestrator
    additions" so the verifier knows it was approved.
 3. **Verify.** Record a fingerprint of the working tree (`fp`) and a snapshot
-   (`snap`), then dispatch `step-loop:verifier` with what "Dispatching the workers"
-   lists. When it returns, take the fingerprint again; if it changed, the read-only
-   verifier changed something, and that is a failed round whatever its verdict says.
+   (`snap`), work out whether the round is narrow (below), then dispatch
+   `step-loop:verifier` with what "Dispatching the workers" lists. When it returns,
+   take the fingerprint again; if it changed, the read-only verifier changed
+   something, and that is a failed round whatever its verdict says.
 
    Define this function exactly as written and call it as `fp`, or as
    `fp <path>...` with the paths in `<fingerprint_ignored_paths>`:
@@ -213,9 +215,10 @@ escalates.
    verifier runs the gate.
 
    `snap` prints the id of a git tree with everything in the working tree that is not
-   ignored (an edit inside a nested repository is not seen), and changes neither the
-   tree nor the index. `git diff <id> <id>` shows what changed between two rounds. An
-   `unknown` snapshot does not stop the loop.
+   ignored (not seen: an edit inside a nested repository, or to an ignored file that
+   was forced into the index), and changes neither the tree nor the index. `git diff
+   <id> <id>` shows what changed between two rounds. An `unknown` snapshot does not
+   stop the loop.
 
        snap() ( d=$(mktemp -d) && export GIT_INDEX_FILE="$d/index" &&
          t=$(git read-tree HEAD && git add -A && git write-tree) || t=unknown
@@ -230,16 +233,57 @@ escalates.
    `MUTATIONS` section freezes nothing. Nobody changes a frozen list; only a planner
    that revises the plan opens it again.
 
+   **Narrow or full.** A round is `full` unless all of these hold:
+
+   - the round before it failed, on `test` or `doc` findings alone. What you sent back
+     yourself after a PASS counts as a finding; a changed or `unknown` fingerprint is a
+     `rule` finding;
+   - since that round there was no red CI and no new or revised plan;
+   - `narrow` prints `narrow`:
+
+         narrow <full_recheck_paths> -- <test_paths, trivial_paths, docs_that_move> -- \
+           "$(git merge-base HEAD <integration_branch>)" <the snap of every round, this one last>
+
+   Give the paths one by one, each in single quotes, without any remark that stands beside
+   it in `STEP-LOOP.md`. Give the snapshots of all the step's rounds in order, with
+   `unknown` for one you no longer have. Define the function exactly as written:
+
+       narrow() ( must=(--) may=(-- :/ ':(top,exclude)steps/') n=0 t=0 a='' b='' p=''
+         unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+         same() { git diff-tree -r --quiet --ignore-submodules=none "$@"; }
+         for x; do case $n:$x in
+           [0-9]:--) n=$((n+1)) ;;
+           [0-9]:|2:unknown) echo full; exit ;;
+           [01]:*[[{!\\]*|[01]:[[:space:]]*|[01]:*[[:space:]]) echo full; exit ;;
+           [01]:*) p=${x%/}
+             case /$p/ in *//*|*/./*|*/../*) echo full; exit ;; esac
+             if [ $n = 0 ]; then
+               must+=(":(top)$p" ":(top,glob)$p" ":(top)$p/*" ":(top,glob)$p/**")
+             else
+               may+=(":(top,exclude,glob)$x")
+               [ "$p" = "$x" ] || may+=(":(top,exclude,glob)$p/**")
+             fi ;;
+           *) a=$b b=$x t=$((t+1))
+             [ $t = 1 ] || [ ${#must[@]} = 1 ] || same "$a" "$b" "${must[@]}" ||
+               { echo full; exit; } ;;
+         esac; done
+         [ $t -gt 2 ] && same "$a" "$b" "${may[@]}" && echo narrow || echo full )
+
+   It prints `full` if anything but tests, documents and `steps/` changed since the last
+   round, if any round of the step changed a path in `<full_recheck_paths>`, and if it
+   cannot tell. A narrow round is a `recheck` in `COUNT.jsonl`, counts towards the four
+   of item 4, and freezes no mutation list. A step may merge on its PASS.
+
 4. **On `VERDICT: FAIL`,** send the blocking findings to the implementer (or to the
    planner, as "Back to the planner" says below), by continuing the same agent if it
    is still addressable, otherwise to a new one, then verify again with a new
-   verifier, never a continued one. After four failed rounds of any kind, stop the
-   loop and bring the findings to the operator (in dark mode, park the step). A plugin
-   hook counts the verifiers dispatched on the step's branch and refuses the next one
-   after four; a round that never finished counts as failed. When the hook refuses a
-   verifier, for that or any other reason, stop (or park) and give the operator its
-   message. Do not get a verdict another way, and do not touch what the hook has
-   recorded.
+   verifier, never a continued one. After four failed rounds of any kind (`full`,
+   `lite` or narrow), stop the loop and bring the findings to the operator (in dark
+   mode, park the step). A plugin hook counts the verifiers dispatched on the step's
+   branch and refuses the next one after four; a round that never finished counts as
+   failed. When the hook refuses a verifier, for that or any other reason, stop (or
+   park) and give the operator its message. Do not get a verdict another way, and do
+   not touch what the hook has recorded.
 
    If the operator then asks for more rounds, record the number and their words, on
    the step's branch, before the next dispatch:
@@ -274,10 +318,12 @@ escalates.
    - Push the step branch (`git push origin step-NN-<slug>:step-NN-<slug>`) and
      open a pull request: `gh pr create -R "$REPO" --base <integration_branch>
      --head step-NN-<slug> --title "<pr_title>"`, with a summary of the verifier's
-     report as the body: its verdict, the checks and what it found. Edit out
-     anything the runtime wrapped around its reply. If any choice for this step
-     was taken in dark mode, add a "Decided in dark mode" section listing each:
-     the question, the choice, and the log it is recorded in.
+     report as the body: its verdict, the checks and what it found. If the last round
+     was narrow, it checked only part, so the body also has, under its own heading,
+     the report of the last `full` round (for a `lite` step without one, of its last
+     `lite` round). Edit out anything the runtime wrapped around a reply. If any
+     choice for this step was taken in dark mode, add a "Decided in dark mode" section
+     listing each: the question, the choice, and the log it is recorded in.
    - **Wait for CI** on the pushed commit, unless `ci: none`. Poll
      `gh run list -R "$REPO" --commit <sha>` until runs appear, for at most five
      minutes. If none appear, stop and tell the operator that no workflow ran for
@@ -286,26 +332,31 @@ escalates.
    - If any run fails, stop the loop, leave the pull request open, and bring the
      failure to the operator. Do not start the next step on a red build. If the fix
      belongs to this step, it goes in as a second commit on the pull request, made
-     the same way as the first: the implementer makes the fix, a fresh verifier
-     round (item 3, with the fingerprint; a FAIL goes through item 4) must PASS
-     before you commit it, and the commit updates the step's `COUNT.jsonl` line
-     and checks it again, as above. Never amend the
-     first commit. Then push and wait for CI again.
+     the same way as the first: the implementer makes the fix, a fresh `full` verifier
+     round (item 3, with the fingerprint; a FAIL goes through item 4) must PASS before
+     you commit it, and the commit updates the step's `COUNT.jsonl` line and checks it
+     again, as above. Never amend the first commit. Then push, bring the pull
+     request's body up to date as above (`gh pr edit -R "$REPO" <number> --body-file
+     -`), and wait for CI again.
    - On green (or with `ci: none`, on the verifier's PASS), check out
      `<integration_branch>` first, then merge:
-     `gh pr merge -R "$REPO" <number> --squash --delete-branch`. (Run from the
-     pull request's own branch, `--delete-branch` switches the checkout to the
-     repository's default branch, which is usually `<protected_branch>`.) Then
-     fast-forward `<integration_branch>` from `origin`
+     `gh pr merge -R "$REPO" <number> --squash --delete-branch --match-head-commit
+     <sha>`, where `<sha>` is the full id of the commit whose runs you watched (with
+     `ci: none`, the one you pushed). If GitHub refuses because the head has moved,
+     something else was pushed: do not merge the new head; stop (in dark mode, park
+     the step). (Run from the pull request's own branch, `--delete-branch` switches
+     the checkout to the repository's default branch, which is usually
+     `<protected_branch>`.) Then fast-forward `<integration_branch>` from `origin`
      (`git pull --ff-only origin <integration_branch>`). If that is not a
      fast-forward, stop and ask.
 6. **Report and continue.** Give the operator a short report for the step: the
    verdict, the pull request, the CI result, the verifier's notes, the leftover
-   processes you stopped, and the unverified, faked and real-probed items. Then,
-   unless `--one` was given, move on to the next step: the first `todo` row in the
-   status table whose dependencies are all `done`. Stop when no such step remains.
-   In dark mode, also write the step's outcome to the decision log, and check the
-   marker's limits before starting the next step.
+   processes you stopped, and the unverified, faked and real-probed items. The notes
+   and those items are the last round's and, if it was narrow, also those of the last
+   `full` (or `lite`) round. Then, unless `--one` was given, move on to the next step:
+   the first `todo` row in the status table whose dependencies are all `done`. Stop
+   when no such step remains. In dark mode, also write the step's outcome to the
+   decision log, and check the marker's limits before starting the next step.
 
 ## Step tiers
 
@@ -316,7 +367,7 @@ Decisions table, read-only paths, and the sweeps after every worker.
 
 | Tier | For | What runs |
 |---|---|---|
-| `full` | anything that changes behaviour; the default | items 1 to 6 below |
+| `full` | anything that changes behaviour; the default | items 1 to 6 above |
 | `lite` | a small, well-specified change with clear acceptance criteria | the implementer writes a short plan and builds it; a verifier runs a reduced check on `models.verifier_lite`, with the fingerprint |
 | `trivial` | a change only to files matching `<trivial_paths>` (by default Markdown and `docs/`) that changes no behaviour | the implementer, the gate, CI, and your read of the diff; no verifier |
 
@@ -341,7 +392,7 @@ if any of these holds:
   `STEP-LOOP.md`, or a file a `<regenerate>` script produces;
 - the implementer reported that the step is bigger than its tier, or that the plan
   it wrote needed an operator decision;
-- for `lite`, the verifier's verdict was `FAIL`.
+- for `lite`, a verify round failed on anything but `test` and `doc` findings.
 
 Escalation only goes up, to `full`, and you never decide it by judgement: any one
 condition is enough. To escalate, set the work aside, reversibly
@@ -355,7 +406,10 @@ writes a short plan to `steps/NN-<slug>.md` first (goal, files, acceptance check
 out of scope), then builds it. Run the escalation check. Then take a fingerprint
 and a snapshot, and dispatch `step-loop:verifier` with what "Dispatching the workers"
 lists and the model `models.verifier_lite`; take the fingerprint again, as item 3
-says. On `PASS`, continue at item 5. On `FAIL`, escalate.
+says. On `PASS`, continue at item 5. If the round failed on `test` or `doc` findings
+alone, have the implementer fix them, run the escalation check again, and verify again as
+items 3 and 4 say: a narrow round, on `models.verifier_lite`, or else a `full` one, on
+`models.verifier`. The step stays `lite`. Any other failure escalates.
 
 **`trivial`.** Dispatch `step-loop:implementer` with the step number and the tier.
 Run the escalation check. Run `<gate>` once yourself; if it is red, escalate. Read
@@ -369,10 +423,11 @@ CI only."
 
 Stop the loop early for anything that needs the operator: a decision from the
 planner that changes an operator decision, four failed verify rounds, a verifier the
-hook refuses, a red or absent CI run, a host action, a model's refusal, a change to
-`STEP-LOOP.md` during the run, a step that cannot be verified without something this
-machine lacks and the plan does not cover, or the operator asking to stop. When the
-loop ends, say why it ended and which steps are now unblocked.
+hook refuses, a red or absent CI run, a merge refused because the head moved, a host
+action, a model's refusal, a change to `STEP-LOOP.md` during the run, a step that
+cannot be verified without something this machine lacks and the plan does not cover,
+or the operator asking to stop. When the loop ends, say why it ended and which steps
+are now unblocked.
 
 In dark mode, most of these park one step instead of ending the run; see
 "Dark mode".
@@ -434,11 +489,11 @@ the implementer and the verifier treat them like operator answers.
 
 **What parks a step.** Instead of ending the run, these park the step and the loop
 moves on: a planner decision that would change an operator decision, a question you
-may not decide (above), four failed verify rounds, a verifier the hook refuses, red
-CI after the one fix attempt, CI that never starts, a host action, a model's refusal
-(do not rephrase it or hand it to another worker), and a step that cannot be
-verified without something this machine lacks and the plan does not cover. To park a
-step:
+may not decide (above), four failed verify rounds, a verifier the hook refuses, red CI
+after the one fix attempt, CI that never starts, a merge refused because the head
+moved, a host action, a model's refusal (do not rephrase it or hand it to another
+worker), and a step that cannot be verified without something this machine lacks and
+the plan does not cover. To park a step:
 
 - leave any open pull request open. Commit uncommitted work on the step's branch
   (`step <NN>: parked: <reason>`), but do not push it unless it already has a pull
