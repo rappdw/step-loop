@@ -56,8 +56,11 @@ planner, implementer and verifier. They can add rules to the loop, never loosen 
 
 - `claude -p` is not logged in here, so `tests/acceptance.sh` cannot run, and neither
   can any live check of how a skill, an agent or a hook behaves in Claude Code.
-- macOS cannot be tested here. CI runs the gate there, with its bash 3.2 and BSD
-  tools; write scripts and tests that work on both.
+- macOS cannot be tested here. The `macos` workflow runs the gate there, with its
+  bash 3.2 and BSD tools, only after a merge to `build`, and does not hold up a merge.
+  Write scripts and tests that work on both, list macOS as unverified, and give the
+  latest finished `macos` result in each step's report. It must be green on `build`
+  before a release.
 
 ## Notes
 

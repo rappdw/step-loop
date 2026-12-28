@@ -1,0 +1,19 @@
+# The same gate on macOS, after a merge to build. macOS runners can take long to
+# start, and the step loop waits for every run on a pull request, so this one
+# must not run on pull requests. A newer push replaces a run still waiting.
+name: macos
+on:
+  push:
+    branches: [build]
+permissions:
+  contents: read
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  gate:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash tests/run.sh
