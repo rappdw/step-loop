@@ -1,0 +1,20 @@
+# The gate of STEP-LOOP.md, on a clean machine. The step loop merges only when it is green.
+name: gate
+on:
+  pull_request:
+    branches: [build]
+  push:
+    branches: [build]
+permissions:
+  contents: read
+jobs:
+  gate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash tests/run.sh
