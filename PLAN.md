@@ -14,10 +14,11 @@ real fault through, and records enough to show whether it worked.
 | Step | Title | Depends on | Tier | Status |
 |---|---|---|---|---|
 | 01 | COUNT.jsonl version 2, its checks and token counts | — | | done |
+| 01a | Room in COUNT.jsonl for reviews and a repository's own facts | 01 | | done |
 | 02 | A hook that enforces the round cap | 01 | | done |
 | 03 | Kinds of finding, a frozen mutation list, document claims | 01 | | todo |
 | 04 | Narrow rechecks | 02, 03 | | todo |
-| 05 | Init, upgrade notes and version 0.4.0 | 04 | | todo |
+| 05 | Init, upgrade notes and version 0.4.0 | 01a, 04 | | todo |
 
 Tier is `full` (the default, if empty), `lite` (the implementer plans; a reduced
 verifier checks) or `trivial` (documentation only; no verifier). A lighter step
@@ -49,6 +50,7 @@ outside dark mode until the operator reviews it (`/step-loop:dark off`).
 | D8 | Narrow rechecks count towards the four-round cap. | DECIDED 2026-12-28 |
 | D9 | COUNT.jsonl lines carry a version number. Tokens are read from the workers' transcripts, output and cache reads apart, and are `null` when they cannot be read; the runtime's per-worker figure is never used, because it is a final context size and not spend. | DECIDED 2026-12-28 |
 | D10 | Instruction text (skill and agent files) is verified by reading, as "Conventions" below says. How agents act on it in a live session is reported as unverified and does not block a step. | DECIDED 2026-12-28 |
+| D11 | Before 0.4.0 is released, version 2 of COUNT.jsonl gains a `review` round kind, stop reasons for a question sent while the loop goes on, a reviewer that is unavailable and something that would be published outward, and an optional `ext` object that `check` does not interpret. Nothing in 0.4.0 writes them. | DECIDED 2026-12-28 |
 
 ## The count
 
@@ -150,6 +152,33 @@ rechecks begin with step 04; nothing is released in between.
 - *(reading)* The orchestrator is told to write the line in the version 2 format even
   where a repository's `PLAN.md` still describes version 1, to run `check` before the
   commit, and to write `null` tokens and carry on if the script cannot run.
+
+## Step 01a: Room in COUNT.jsonl for reviews and a repository's own facts
+
+**Goal.** A later version can record an outside review of a step, and a repository can
+record a fact of its own, without a version 3 of the format (D11).
+
+**Build.** `skills/step/COUNT.md`, `scripts/count.py`, and `tests/count.sh` (this brief
+names that edit: add cases, weaken none).
+
+- Round kind `review`: a review from outside the loop, with its own verdict and
+  findings, beside the verifier's rounds and never in place of one.
+- Stop reasons `question_sent` (a question sent while the loop goes on),
+  `review_unavailable` and `publish` (something that would be published outward).
+- `ext`: optional, an object. `check` accepts whatever is in it.
+
+**Acceptance.**
+- `check` accepts a line with a verifier PASS, a `review` FAIL, a verifier PASS and a
+  `review` PASS, and one with each new stop reason.
+- Every rule for a round holds for a `review` round: a PASS with blocking findings, a
+  FAIL with none and a last round that is a FAIL are rejected, and a failed one counts
+  towards the four that need `round_cap`.
+- `check` accepts a line without `ext`, and one with an `ext` object of any content. It
+  rejects an `ext` that is not an object, and still rejects every other unknown key.
+- `report` counts `review` rounds apart from the verifier's: they change neither the
+  share that failed round 1 on `test` findings alone (D4) nor the rounds per step.
+- Every line that was valid before is still valid.
+- *(reading)* `COUNT.md` says that the loop itself writes none of these yet.
 
 ## Step 02: A hook that enforces the round cap
 
@@ -268,4 +297,4 @@ line in `skills/` or `agents/` that steps 01 to 04 left out of date.
   to be checked in a logged-in session before release: both new hooks, and D3 with
   permission prompts off.
 - *(reading)* The README, the skills and the agents agree with each other and with
-  D1 to D9.
+  D1 to D9 and D11.

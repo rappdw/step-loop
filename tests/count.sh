@@ -113,6 +113,33 @@ rejects "four failed rounds without round_cap" "$four" "4 failed rounds and no r
 accepts "four failed rounds with round_cap" "$four; d['stops']=['round_cap']"
 accepts "three failed rounds without round_cap" "d['rounds']=[R(), R(), R(), R('PASS')]"
 
+# Reviews from outside the loop: beside the verifier's rounds, never in place of one.
+RV="kind='review'"
+accepts "reviews beside the verifier's rounds" "d['rounds']=[R('PASS'), R($RV), R('PASS'), R('PASS', $RV)]"
+for reason in question_sent review_unavailable publish; do
+  accepts "the stop reason $reason" "d['stops']=['$reason']"
+done
+rejects "a review PASS with blocking findings" "d['rounds']=[R('PASS'), R('PASS', $RV, test=1)]" "round 2: a PASS with blocking findings"
+rejects "a review FAIL with none" "d['rounds']=[R('PASS'), R($RV, test=0), R('PASS')]" "round 2: a FAIL with no blocking findings"
+rejects "a failed review as the last round" "d['rounds']=[R('PASS'), R($RV)]" "the last round is not a PASS"
+mixed="d['rounds']=[R(), R(), R($RV), R(), R('PASS')]"
+rejects "a failed review counted towards the four" "$mixed" "4 failed rounds and no round_cap stop"
+accepts "failed reviews and rounds with round_cap" "$mixed; d['stops']=['round_cap']"
+rejects "a review and no verifier round" "d['rounds']=[R('PASS', $RV)]" "no verifier round, and the tier is not trivial"
+rejects "a review PASS after a verifier FAIL" "d['rounds']=[R(), R('PASS', $RV)]" "the last verifier round is not a PASS"
+rejects "a round that is not an object before a review" "d['rounds']=[5, R('PASS', $RV)]" "round 1: not an object"
+accepts "a trivial step with a review alone" "d['tier']='trivial'; d['rounds']=[R('PASS', $RV)]"
+accepts "a round that never finished" "d['rounds']=[R(test=0, rule=1), R('PASS')]"
+
+# ext: any object, and only at the top level.
+accepts "an empty ext" "d['ext']={}"
+accepts "an ext of any content" "d['ext']={'v': None, 'rounds': [[1, {'a': 'b'}]], 'extra': {'ext': 5}}"
+for value in None '[]' "'x'" 0 True; do
+  rejects "ext as $value" "d['ext']=$value" "ext is not an object"
+done
+rejects "an unknown key beside ext" "d['ext']={}; d['extra']=1" "unknown key extra"
+rejects "ext in a round" "d['rounds'][0]['ext']={}" "round 1: unknown key ext"
+
 # Version 1: the three key sets that have existed.
 V1='"rounds": 1, "verdicts": ["PASS"], "stops": [], "human_items": 0, "started": "x", "finished": "y", "tokens": {}'
 { echo "{\"step\": \"01\", \"title\": \"a\", $V1}"
@@ -165,6 +192,21 @@ blocking findings: behaviour 1, test 3, doc 1, rule 0; repeats 1
 planner tokens: output 11, cache reads 102 (known for 2 of 4 steps)
 implementer tokens: output 20, cache reads 200 (known for 1 of 4 steps)
 verifier tokens: output none, cache reads none (known for 0 of 4 steps)"
+# Reviews change no figure of the verifier's: the same steps with and without them.
+steps() { # steps <1 to add reviews, else 0>
+  local on="$1"
+  line "d['step']='01'; d['rounds']=[R('PASS')]; on=$on
+if on: d['rounds']=[R(kind='review', test=1), R('PASS')]"
+  line "d['step']='02'; d['rounds']=[R(doc=1), R('PASS')]; on=$on
+if on: d['rounds']+=[R(kind='review', behaviour=2, repeats=1), R('PASS', kind='review')]"
+  line "d['step']='03'; d['tier']='trivial'; d['rounds']=[]; on=$on
+if on: d['rounds']=[R('PASS', kind='review')]"
+}
+steps 0 > "$f"; plain="$(python3 "$count" report "$f")"
+steps 1 > "$f"; out="$(python3 "$count" report "$f")"; status=$?
+same "report keeps reviews out of the verifier's figures" "$status $(printf '%s\n' "$out" | grep -v '^reviews: ')" "0 $plain"
+same "report gives reviews a row" "$(printf '%s\n' "$out" | grep -A1 '^blocking findings: ' | tail -n 1)" \
+  "reviews: 4, 2 failed; blocking findings: behaviour 2, test 1, doc 0, rule 0; repeats 1"
 : > "$f"; out="$(python3 "$count" report "$f")"; status=$?
 [ "$status" = 0 ] && printf '%s\n' "$out" | grep -qx 'passed round 1: none' \
   && printf '%s\n' "$out" | grep -qx 'verify rounds per step: none' \
