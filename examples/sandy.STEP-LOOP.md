@@ -36,7 +36,9 @@ models:
   planner: opus
   implementer: sonnet
   verifier: opus
-full_recheck_paths: []           # a step that changes one of these never gets a narrow recheck
+# A step that changes one of these, whatever its tier, runs the full loop, with no
+# narrow recheck after that.
+full_recheck_paths: []
 fingerprint_ignored_paths: []
 unattended_log: .step-decisions/
 ---

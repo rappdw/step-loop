@@ -333,9 +333,11 @@ escalates.
      failure to the operator. Do not start the next step on a red build. If the fix
      belongs to this step, it goes in as a second commit on the pull request, made
      the same way as the first: the implementer makes the fix, a fresh `full` verifier
-     round (item 3, with the fingerprint; a FAIL goes through item 4) must PASS before
-     you commit it, and the commit updates the step's `COUNT.jsonl` line and checks it
-     again, as above. Never amend the first commit. Then push, bring the pull
+     round (item 3, with the fingerprint) must PASS before you commit it, and the
+     commit updates the step's `COUNT.jsonl` line and checks it again, as above. A
+     FAIL goes through item 4. On a `lite` or `trivial` step, run the escalation check
+     before that round too, and escalate where "Step tiers" says so. Never amend the
+     first commit. Then push, bring the pull
      request's body up to date as above (`gh pr edit -R "$REPO" <number> --body-file
      -`), and wait for CI again.
    - On green (or with `ci: none`, on the verifier's PASS), check out
@@ -369,37 +371,49 @@ Decisions table, read-only paths, and the sweeps after every worker.
 |---|---|---|
 | `full` | anything that changes behaviour; the default | items 1 to 6 above |
 | `lite` | a small, well-specified change with clear acceptance criteria | the implementer writes a short plan and builds it; a verifier runs a reduced check on `models.verifier_lite`, with the fingerprint |
-| `trivial` | a change only to files matching `<trivial_paths>` (by default Markdown and `docs/`) that changes no behaviour | the implementer, the gate, CI, and your read of the diff; no verifier |
+| `trivial` | a change only to files matching `<trivial_paths>` (by default `*.md` and `docs/**`) that changes no behaviour | the implementer, the gate, CI, and your read of the diff; no verifier |
 
 **Where the tier comes from.** The `Tier` column of the status table in `PLAN.md`,
 if the operator set one. A step with no tier is `full`. Outside dark mode you may
 suggest `lite` or `trivial` for a step with no tier, from its brief: say which and
 why in one or two sentences, and ask the operator; take their answer, and record it
 in the step's report. Never suggest a tier in dark mode, and never lower a tier the
-operator set.
+operator set. If `<full_recheck_paths>` has the entry `**`, every step is `full` from
+the start, whatever the table says: suggest no tier.
 
 **The escalation check.** Before you verify or commit a `lite` or `trivial` step,
 look at everything the implementer changed (`git status --porcelain -uall`,
 `git diff HEAD --numstat`, and the untracked files). The step escalates to `full`
 if any of these holds:
 
-- a `trivial` step changed a file that does not match `<trivial_paths>`;
+- a `trivial` step changed a file, other than its plan in `steps/`, that does not
+  match `<trivial_paths>`;
 - a `lite` step changed more than `<tier_limits>.lines` lines (added plus removed)
   or more than `<tier_limits>.files` files;
 - an existing file matching `<test_paths>` was modified or deleted (adding new test
   files is fine);
 - it touched a file in `<operator_decisions>`, `<read_only_paths>`, `.claude/`,
   `STEP-LOOP.md`, or a file a `<regenerate>` script produces;
-- the implementer reported that the step is bigger than its tier, or that the plan
-  it wrote needed an operator decision;
-- for `lite`, a verify round failed on anything but `test` and `doc` findings.
+- it changed a path in `<full_recheck_paths>`. Do not judge this by eye: unless the
+  list is empty, run this, with `snap` and `narrow` as item 3 defines them and the
+  paths written as it says. `full` means that it did, or that the function cannot tell:
+
+      s=$(snap); narrow <full_recheck_paths> -- -- \
+        "$(git merge-base HEAD <integration_branch>)" "$s" "$s"
+
+- the implementer reported that the step does not fit its tier (it is bigger, or has
+  to change such a path), or that the plan it wrote needed an operator decision;
+- for `lite`, a verify round failed on anything but `test` and `doc` findings, the
+  `full` round after red CI included.
 
 Escalation only goes up, to `full`, and you never decide it by judgement: any one
 condition is enough. To escalate, set the work aside, reversibly
 (`git stash push -u -m "step NN <tier> attempt"`), note the stash in the step's
-report, and run the step from item 1 with a fresh planner, so that the full plan is
-not shaped by the lighter attempt. Escalation is not a stop: in dark mode too, the
-step carries on in `full`.
+report, and run the step from item 1 with a fresh planner, so that the full plan is not shaped by the lighter
+attempt. If the step's pull request is already open, its commits stay: stash only
+what is uncommitted, let the planner plan from the branch as it is, and add the
+result to the same pull request as a further commit (item 5). Escalation is not a
+stop: in dark mode too, the step carries on in `full`.
 
 **`lite`.** Dispatch `step-loop:implementer` with the step number and the tier. It
 writes a short plan to `steps/NN-<slug>.md` first (goal, files, acceptance checks,
@@ -421,13 +435,14 @@ CI only."
 
 ## When to stop
 
-Stop the loop early for anything that needs the operator: a decision from the
-planner that changes an operator decision, four failed verify rounds, a verifier the
-hook refuses, a red or absent CI run, a merge refused because the head moved, a host
-action, a model's refusal, a change to `STEP-LOOP.md` during the run, a step that
-cannot be verified without something this machine lacks and the plan does not cover,
-or the operator asking to stop. When the loop ends, say why it ended and which steps
-are now unblocked.
+Stop the loop early for anything that needs the operator: a decision from the planner
+that changes an operator decision, four failed verify rounds, a verifier the hook
+refuses, a red or absent CI run, a merge refused because the head moved, a host
+action, a model's refusal, a change to `STEP-LOOP.md` or the dark-mode marker that a
+worker made, an `unknown` fingerprint before a verifier, a step that cannot be
+verified without something this machine lacks and the plan does not cover, the
+operator asking to stop, or any other stop this skill names. When the loop ends, say
+why it ended and which steps are now unblocked.
 
 In dark mode, most of these park one step instead of ending the run; see
 "Dark mode".
