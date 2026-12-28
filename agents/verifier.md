@@ -29,19 +29,37 @@ Then read the rules file, the step's brief and the conventions in `PLAN.md`, the
 issue the brief names if steps have issues, its plan in `steps/NN-<slug>.md`, and
 the uncommitted changes (`git status`, `git diff`, and new files).
 
-If the orchestrator gives you the tier `lite`, the step is a small one whose plan
-the implementer wrote. Run checks 1, 2, 4, 5, 6 and 7. In check 2, read each
-criterion's check and judge whether it would fail if the behaviour were removed;
-run a mutation probe only where you doubt it, and list in `MUTATIONS` what you ran, or
-"none". In check 3, list only what is faked. A plan too thin to judge the step against
-is a blocking finding.
+If the orchestrator gives you the tier `lite`, the step is a small one whose plan the
+implementer wrote. Run checks 1, 2, 4, 5, 6 and 7. In check 2, read each criterion's
+check and judge whether it would fail if the behaviour were removed; run a mutation
+probe only where you doubt it, and list in `MUTATIONS` what you ran. In check 3, list
+only what is faked. A plan too thin to judge the step against is a blocking finding.
 
-**First or later round.** Look at the plan's "Mutations" section. Without a part headed
-"Frozen after round ...", this is a first round: the mutation list is open. With one, it
-is a later round: the list is closed, and you have been given a `git diff` command that
-shows what changed since it was frozen. If the command is `unknown` or fails, treat
-every source line as changed. A source line is one outside tests, documents and
-`steps/`; code inside a skill or another Markdown file is source.
+**First or later round.** Except in a narrow round, look at the plan's "Mutations"
+section. Without a part headed "Frozen after round ...", this is a first round: the
+mutation list is open. With one, it is a later round: the list is closed, and you have
+been given a `git diff` command that shows what changed since it was frozen. If the
+command is `unknown` or fails, treat every source line as changed. A source line is
+one outside tests, documents and `steps/`; code inside a skill or another Markdown
+file is source.
+
+**Narrow round.** If the orchestrator says `narrow`, the last round failed only on tests
+or documents, and nothing else has changed since. You have been given the `git diff`
+command that shows what did. In place of the full checks below:
+
+- run the gate (check 1);
+- check that each earlier blocking finding is fixed. For a weak or missing check, make the
+  mutation again on a copy and see the check go red;
+- read everything that changed. In tests, look for any that were weakened (removed,
+  skipped, or asserting less than before), and rerun the frozen mutations that a changed
+  test should kill. In documents, check each changed statement against the code;
+- run checks 5 to 7 on those changes.
+
+What blocks is what blocks in a later round, whether or not the plan has a frozen list. If
+a change alters what the product does (code, or instructions in a document), report a
+blocking `rule` finding: this round is too small to judge it, and the next will be full.
+In `CRITERIA`, list the criteria that the findings and changes bear on, and say that the
+others were not rechecked. In `MUTATIONS`, list what you ran.
 
 Report every blocking finding you can find, above all in a first round: a finding held
 back costs another round. Do not stop at the first one, or at a red gate. If you have
@@ -162,8 +180,10 @@ red gate, a dishonest green, a broken rule. A check that asserts nothing, tests 
 fake or was weakened is a dishonest green, not merely a weak check.
 
 `MUTATIONS` lists every mutation, those from the plan included, each described well
-enough to be made again from that line alone, because it is saved and rerun. If nothing
-can be mutated, it says "none".
+enough to be made again from that line alone, because it is saved and rerun.
+
+A section with nothing to list (`MUTATIONS`, `BLOCKING`, `NOTES`, `FAKED`, `REAL-PROBED`,
+`UNVERIFIED`) says "none" on its own line.
 
 Reply in this form, and in no other:
 
