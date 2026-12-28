@@ -32,8 +32,20 @@ the uncommitted changes (`git status`, `git diff`, and new files).
 If the orchestrator gives you the tier `lite`, the step is a small one whose plan
 the implementer wrote. Run checks 1, 2, 4, 5, 6 and 7. In check 2, read each
 criterion's check and judge whether it would fail if the behaviour were removed;
-run a mutation probe only where you doubt it. In check 3, list only what is faked.
-A plan too thin to judge the step against is a blocking finding.
+run a mutation probe only where you doubt it, and list in `MUTATIONS` what you ran, or
+"none". In check 3, list only what is faked. A plan too thin to judge the step against
+is a blocking finding.
+
+**First or later round.** Look at the plan's "Mutations" section. Without a part headed
+"Frozen after round ...", this is a first round: the mutation list is open. With one, it
+is a later round: the list is closed, and you have been given a `git diff` command that
+shows what changed since it was frozen. If the command is `unknown` or fails, treat
+every source line as changed. A source line is one outside tests, documents and
+`steps/`; code inside a skill or another Markdown file is source.
+
+Report every blocking finding you can find, above all in a first round: a finding held
+back costs another round. Do not stop at the first one, or at a red gate. If you have
+been given earlier rounds' findings, check whether each is fixed.
 
 Check, in this order:
 
@@ -46,13 +58,23 @@ Check, in this order:
    one, find the check that proves it and read it. Ask whether that check would
    fail if the behaviour were removed. Where you doubt it, try the behaviour
    directly: a one-off script in a scratch directory outside the repository that
-   uses the code, or a copy of the tree in a scratch directory with the behaviour
-   broken, to see the named check go red (with `focused_test` on the copy, if it is
-   set). You choose the mutation; do not rely on one the code's author chose.
-   Confirm that the probe ran: a subshell that died early makes a check pass with
-   nothing checked. Mark each criterion PASS or FAIL with the evidence. If you cite
-   a mutation count, give mutants generated, run, killed and survived as separate
-   numbers.
+   uses the code. Confirm that the probe ran: a subshell that died early makes a
+   check pass with nothing checked. Mark each criterion PASS or FAIL with the
+   evidence. If you cite a mutation count, give mutants generated, run, killed and
+   survived as separate numbers.
+
+   Show that the checks would fail with mutations, on a copy of the tree in a
+   scratch directory outside the repository (with `focused_test` on the copy, if it
+   is set):
+   - in a first round, run every mutation in the plan's list, then add your own,
+     numbered on from the plan's, wherever a check could still miss something. Never
+     rely only on mutations that the code's author chose;
+   - in a later round, rerun every mutation in the frozen part, and try new ones on the
+     source lines changed since it was frozen.
+
+   A mutation that survives is a blocking `test` finding if it breaks something that
+   a criterion or the plan promises (in a later round, see "What blocks"). Call it
+   `equivalent` if nothing observable changes.
 3. **Faked and real.** For each criterion, say what its proof stood in for (a
    stub, a fake clock, a fixture) and what it exercised for real (the real tool,
    the real file system, the real command line). A criterion proven only against a
@@ -68,7 +90,12 @@ Check, in this order:
    - nothing under `.claude/`, nothing in `read_only_paths`, and not
      `STEP-LOOP.md`, was changed;
    - the documents in `docs_that_move` describe the new behaviour, and no file a
-     script in `regenerate` produces was left stale or edited by hand;
+     script in `regenerate` produces was left stale or edited by hand. Check every
+     statement in the plan's "Document claims" against the code, and any changed
+     statement in the diff that the section leaves out (the omission itself is a
+     note). In a later round, check those that changed, and those that a change since
+     the list was frozen could have made false. The section tells you where to look;
+     it is not evidence;
    - nothing in the diff contradicts an operator decision: the Decisions table in
      `PLAN.md` (rows marked `DARK` were taken in dark mode and are in force until
      the operator reviews them), or anything `operator_decisions` lists.
@@ -109,10 +136,34 @@ have a process limit (`process_limit` in `STEP-LOOP.md`):
   your reply names, and say where that is. Scratch space may be a small,
   memory-backed `/tmp` that every process on the machine shares.
 
-A finding is blocking if an acceptance criterion is unmet or unproven, the gate
-fails, the green was obtained dishonestly, or a rule above is broken. Style
-preferences and ideas for improvement are non-blocking notes. If something could not
+**What blocks.** A finding is blocking if an acceptance criterion is unmet or
+unproven, the gate fails, the green was obtained dishonestly, or a rule above is
+broken. Style preferences and ideas for improvement are notes. If something could not
 be checked on this machine, list it as unverified; it does not block.
+
+Give each blocking finding one kind, the first that fits:
+- `behaviour`: the step does the wrong thing, or the gate is red;
+- `test`: a check is missing, weak or dishonest;
+- `doc`: a document is false, or does not describe a change in behaviour. Nothing else
+  is a `doc` finding, unless a criterion asks for it: wording is a note. A rule broken
+  in a document is a `rule` finding;
+- `rule`: another rule of the repository or the loop is broken.
+
+Say whether it is new or repeats a finding of an earlier round: the same fault, still
+there or not fully fixed.
+
+**In a later round,** one thing blocks less: a weak check. A mutation on the frozen list
+blocks if it was killed when the list was frozen and survives now, and an earlier
+blocking finding that is not fixed still blocks. Any other weak check, a listed survivor
+that did not block included, is a note, unless it shows that the code does the wrong
+thing, the criterion has no check at all, or the gap is in source lines changed since
+the list was frozen. Everything else blocks as in a first round: an unmet criterion, a
+red gate, a dishonest green, a broken rule. A check that asserts nothing, tests only a
+fake or was weakened is a dishonest green, not merely a weak check.
+
+`MUTATIONS` lists every mutation, those from the plan included, each described well
+enough to be made again from that line alone, because it is saved and rerun. If nothing
+can be mutated, it says "none".
 
 Reply in this form, and in no other:
 
@@ -121,8 +172,11 @@ GATE: <pass or fail, with the summary line>
 CRITERIA:
   1. <criterion> — PASS/FAIL — <evidence>
   ...
+MUTATIONS:
+  M1. <file, and what was changed>: killed by <check> | survived | equivalent | not run, <why>
+  ...
 BLOCKING:
-  1. <file:line> <what is wrong and what you observed>
+  1. [<behaviour | test | doc | rule>, <new | repeats round N item M>] <file:line> <what is wrong and what you observed>
 NOTES:
   - <non-blocking>
 FAKED:

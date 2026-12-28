@@ -92,7 +92,9 @@ to the loop, never loosen it.
 ## What the loop guarantees
 
 - Three separate contexts; the orchestrator never plans, implements or verifies.
-- The verifier gets no implementer reply and no orchestrator opinion.
+- The verifier gets no implementer reply and no orchestrator opinion. From the second
+  round on it also gets the earlier verifiers' blocking findings, and, once its
+  mutation list is frozen, a command that shows what changed since.
 - No step starts while a row of `PLAN.md`'s Decisions table says `ASSUMED` (or,
   outside dark mode, `DARK`).
 - It stops and asks on: a changed operator decision, four failed verify rounds, a
@@ -103,6 +105,28 @@ to the loop, never loosen it.
 - Workers run in the foreground, stop what they start, and say so; the orchestrator
   sweeps leftover processes after every worker, and the verifier reports any it
   finds.
+
+### What blocks a step
+
+A step is blocked by an unmet or unproven acceptance criterion, a red gate, a dishonest
+green or a broken rule. Each blocking finding has a kind: `behaviour` (the step does the
+wrong thing, or the gate is red), `test` (a check is missing, weak or dishonest), `doc`
+or `rule`. A `doc` finding blocks only if a document is false or silent about a change in
+behaviour, or a criterion asks for more; a rule broken in a document blocks like any
+other. The implementer lists, in the step's plan, the document statements it changed,
+and the verifier checks them.
+
+The first full round reports every blocking finding it can find. It runs the planner's
+mutations and adds its own, and that list is saved in the step's plan before any fix.
+Later rounds rerun it, and try new mutations on source lines changed since it was saved.
+In a later round, a listed mutation that was killed and now survives blocks, and so does
+an earlier blocking finding that is not fixed. Any other weak but honest check is only a note,
+unless it shows that the code does the wrong thing, the criterion has no check at all,
+or the gap is in those changed lines. Nothing else blocks less.
+
+New `behaviour` findings in two full rounds running send the step back to the planner,
+and the revised plan opens the mutation list again. The cap of four failed rounds still
+holds.
 
 ### How read-only the verifier is
 
@@ -272,13 +296,14 @@ On Claude Code 2.1.348 (Linux, plugin loaded with `--plugin-dir`), with
 Not yet checked: `/step-loop:init` and a full `/step-loop:step` run, the
 `SubagentStop` hook in a live session (`bash tests/acceptance.sh hook`), the round
 cap's refusal in a logged-in session with permission prompts off
-(`bash tests/acceptance.sh cap`), and `tests/fingerprint.sh`, `tests/count.sh` and
-`tests/round-cap.sh` on macOS.
+(`bash tests/acceptance.sh cap`), and `tests/snapshot.sh` on macOS.
 
 ## Tests
 
 - `bash tests/fingerprint.sh`: the fingerprint, on a throwaway repository. No model
   calls; runs on Linux and macOS.
+- `bash tests/snapshot.sh`: the snapshot the loop takes of the working tree at each
+  verify round, on a throwaway repository. No model calls.
 - `bash tests/count.sh`: `scripts/count.py` and the hook's command, on a throwaway
   repository with hand-written transcripts. No model calls.
 - `bash tests/round-cap.sh`: `scripts/round-cap.sh`, run through the hook's command,

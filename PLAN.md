@@ -16,7 +16,7 @@ real fault through, and records enough to show whether it worked.
 | 01 | COUNT.jsonl version 2, its checks and token counts | — | | done |
 | 01a | Room in COUNT.jsonl for reviews and a repository's own facts | 01 | | done |
 | 02 | A hook that enforces the round cap | 01 | | done |
-| 03 | Kinds of finding, a frozen mutation list, document claims | 01 | | todo |
+| 03 | Kinds of finding, a frozen mutation list, document claims | 01 | | done |
 | 04 | Narrow rechecks | 02, 03 | | todo |
 | 05 | Init, upgrade notes and version 0.4.0 | 01a, 04 | | todo |
 
