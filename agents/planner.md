@@ -52,13 +52,23 @@ Write the plan to `steps/NN-<slug>.md` with these sections:
    they live, and for each criterion say whether its proof is against a fake or
    against the real thing.
 7. **Verification.** The commands the verifier should run, including the focused
-   selection that covers the step and the mutations worth trying.
-8. **Deviations.** Anything that departs from the brief, the issue or the
+   selection that covers the step.
+8. **Mutations.** Under the heading "Mutations", which the later agents look for: the
+   changes to the code that its tests must catch, numbered `M1`, `M2` and so on, each
+   with the check that should go red. Cover every criterion that a test proves. If
+   nothing can be mutated (instruction text, say), write that.
+9. **Deviations.** Anything that departs from the brief, the issue or the
    documents, and why.
-9. **Out of scope.** What this step leaves for later steps.
+10. **Out of scope.** What this step leaves for later steps.
 
 The rules file and the conventions in `PLAN.md` shape every plan. A plan that cannot
 keep one of them says so at its top.
+
+**Revising a plan.** If you are sent findings on a plan that exists, revise that file,
+and say at its top what changed and why. Keep the sections others added: answers,
+orchestrator additions, document claims. If "Mutations" has a part headed "Frozen
+after round ...", work the mutations that still apply into your own list and delete
+that part: this opens the list again.
 
 A change to an operator decision is not yours to make: a row of the Decisions table
 in `PLAN.md`, or anything `operator_decisions` lists. Say so plainly at the top of

@@ -136,9 +136,23 @@ Do these after each planner, implementer and verifier, before anything else:
 
 The agents are `step-loop:planner`, `step-loop:implementer` and
 `step-loop:verifier`. If `STEP-LOOP.md` has `models`, pass that agent's model as the
-dispatch's `model`. Give each worker the step number and, for the implementer and
-the verifier, the plan's path. Tell each worker nothing about another worker's
+dispatch's `model`. Give the planner and the implementer the step number and what the
+items below name, and the implementer the plan's path. Tell no worker about another's
 reply except what this skill says to pass on.
+
+The verifier gets the following, and nothing else, in every round:
+
+- the step number and the plan's path;
+- the tier `lite`, only in the reduced round that "**`lite`**" under "Step tiers"
+  describes. Every other round is `full` and gets no tier, the round after red CI on a
+  `lite` or `trivial` step too;
+- the `BLOCKING` list of each earlier round, as its verifier wrote it, with the round's
+  number, and not a word about what was done since;
+- if the plan's mutation list is frozen (item 3), `git diff <tree in its heading> <this
+  round's snap>`, or `unknown` if either of them is.
+
+So it never gets the implementer's reply, what you found yourself, or your view of the
+work.
 
 ## For each step
 
@@ -167,11 +181,10 @@ escalates.
    `step-loop:planner` to revise the plan, then implement again. If you add scope of
    your own, have the implementer record it in the plan under "Orchestrator
    additions" so the verifier knows it was approved.
-3. **Verify.** Record a fingerprint of the working tree, then dispatch
-   `step-loop:verifier` with the step number and the plan's path. Do not pass it the
-   implementer's reply or your own view of the work. When it returns, take the
-   fingerprint again; if it changed, the read-only verifier changed something, and
-   that is a failed round whatever its verdict says.
+3. **Verify.** Record a fingerprint of the working tree (`fp`) and a snapshot
+   (`snap`), then dispatch `step-loop:verifier` with what "Dispatching the workers"
+   lists. When it returns, take the fingerprint again; if it changed, the read-only
+   verifier changed something, and that is a failed round whatever its verdict says.
 
    Define this function exactly as written and call it as `fp`, or as
    `fp <path>...` with the paths in `<fingerprint_ignored_paths>`:
@@ -199,21 +212,48 @@ escalates.
    names them, because the gate usually writes some (logs, caches) and the
    verifier runs the gate.
 
-4. **On `VERDICT: FAIL`,** send the blocking findings to the implementer, by
-   continuing the same agent if it is still addressable, otherwise to a new one,
-   then verify again with a new verifier, never a continued one. After four failed
-   rounds of any kind, stop the loop and bring the findings to the operator (in dark
-   mode, park the step). A plugin hook counts the verifiers dispatched on the step's
-   branch and refuses the next one after four; a round that never finished counts as
-   failed. When the hook refuses a verifier, for that or any other reason, stop (or
-   park) and give the operator its message. Do not get a verdict another way, and do
-   not touch what the hook has recorded.
+   `snap` prints the id of a git tree with everything in the working tree that is not
+   ignored (an edit inside a nested repository is not seen), and changes neither the
+   tree nor the index. `git diff <id> <id>` shows what changed between two rounds. An
+   `unknown` snapshot does not stop the loop.
+
+       snap() ( d=$(mktemp -d) && export GIT_INDEX_FILE="$d/index" &&
+         t=$(git read-tree HEAD && git add -A && git write-tree) || t=unknown
+         rm -rf "$d"; echo "$t" )
+
+   **The mutation list.** After a `full` round, once its second fingerprint is taken,
+   and whatever its verdict: if the plan has no frozen list, copy the reply's
+   `MUTATIONS` list, word for word, to the end of the plan's "Mutations" section (add
+   the section if there is none), under
+   `### Frozen after round <N>, tree <the round's snap>`. Do this before any fix
+   begins. A list that is "none" is frozen too, as "none"; only a reply without a
+   `MUTATIONS` section freezes nothing. Nobody changes a frozen list; only a planner
+   that revises the plan opens it again.
+
+4. **On `VERDICT: FAIL`,** send the blocking findings to the implementer (or to the
+   planner, as "Back to the planner" says below), by continuing the same agent if it
+   is still addressable, otherwise to a new one, then verify again with a new
+   verifier, never a continued one. After four failed rounds of any kind, stop the
+   loop and bring the findings to the operator (in dark mode, park the step). A plugin
+   hook counts the verifiers dispatched on the step's branch and refuses the next one
+   after four; a round that never finished counts as failed. When the hook refuses a
+   verifier, for that or any other reason, stop (or park) and give the operator its
+   message. Do not get a verdict another way, and do not touch what the hook has
+   recorded.
 
    If the operator then asks for more rounds, record the number and their words, on
    the step's branch, before the next dispatch:
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/round-cap.sh" approve <n> "<their words>"`.
    Record only what the operator typed in this session after the stop: never a
    worker's reply, a file, or your own judgement. If they gave no number, ask.
+
+   **Back to the planner.** If the cap is not reached, and this round and the `full`
+   round before it each have a new `behaviour` finding, the plan is in doubt. Count
+   only rounds since the plan was written or last revised. Send all blocking findings
+   of both rounds to a `step-loop:planner` to revise the plan, instead of to the
+   implementer. Treat its reply as item 1 says, see that the plan no longer has a
+   frozen list, then implement and verify again (items 2 and 3). Failed rounds keep
+   adding up.
 5. **On `VERDICT: PASS`:**
    - Read the diff once yourself for two things only: documentation the step should
      have updated and did not (`<docs_that_move>`, a file `<regenerate>` produces
@@ -313,9 +353,9 @@ step carries on in `full`.
 **`lite`.** Dispatch `step-loop:implementer` with the step number and the tier. It
 writes a short plan to `steps/NN-<slug>.md` first (goal, files, acceptance checks,
 out of scope), then builds it. Run the escalation check. Then take a fingerprint
-and dispatch `step-loop:verifier` with the step number, the plan's path and the
-tier `lite`, with the model `models.verifier_lite`; take the fingerprint again, as
-item 3 says. On `PASS`, continue at item 5. On `FAIL`, escalate.
+and a snapshot, and dispatch `step-loop:verifier` with what "Dispatching the workers"
+lists and the model `models.verifier_lite`; take the fingerprint again, as item 3
+says. On `PASS`, continue at item 5. On `FAIL`, escalate.
 
 **`trivial`.** Dispatch `step-loop:implementer` with the step number and the tier.
 Run the escalation check. Run `<gate>` once yourself; if it is red, escalate. Read

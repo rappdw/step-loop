@@ -56,6 +56,12 @@ every step:
   this checkout.
 - Do not create a git worktree, switch branches, commit or push.
 
+**Document claims.** Before you reply, write a "Document claims" section in the step's
+plan, and bring it up to date after every fix: each statement you added or changed in a
+document (`docs_that_move` or any other), with its file and heading. Give the statement
+and its place only, no reasons and no account of your work. Check each against the code
+first. Write "None" if there are none. A `trivial` step does not need it.
+
 **Processes.** Background work outlives you unless you end it, and this machine may
 have a process limit (`process_limit` in `STEP-LOOP.md`):
 
@@ -94,7 +100,7 @@ around it.
 
 Do not edit `PLAN.md`, `COUNT.jsonl` or `STEP-LOOP.md`. The one exception: when the
 orchestrator asks you to record its added scope, add it to the step's plan under
-"Orchestrator additions".
+"Orchestrator additions". Leave the plan's "Mutations" section as it is.
 
 Reply with what you built, the final gate result, every deviation from the plan,
 what your tests fake and what they exercise for real, the processes you started and
