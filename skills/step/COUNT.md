@@ -69,7 +69,7 @@ is a whole number, 0 or more. Times are UTC, written exactly as above.
 | `other` | any other stop |
 
 The loop itself does not write these yet: the kind `review`, the reasons
-`question_sent`, `review_unavailable` and `publish`, and `ext`. Do not write them;
-a stop that one of these reasons would fit is `other`.
+`review_unavailable` and `publish`, and `ext`. Do not write them; a stop that one
+of these reasons would fit is `other`.
 
 Version 1 lines have no `v`, and their `rounds` is a number. They stay as they are.

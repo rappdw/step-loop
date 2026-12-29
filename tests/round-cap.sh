@@ -299,4 +299,225 @@ import json, sys
 entries = json.load(open(sys.argv[1]))["hooks"]["PreToolUse"]
 print(len(entries), " ".join(sorted(entries[0]["matcher"].split("|"))))' "$here/hooks/hooks.json")" "1 Agent Task"
 
+# 14. An approval by message. The progress file is real, and so is progress.py.
+prog="$here/scripts/progress.py"
+pg() { # pg <stdin> <args>: progress.py, which has to work; sets out
+  local in="$1"; shift
+  out="$(printf '%s' "$in" | python3 "$prog" "$@" 2> "$T/perr")" || bad "set-up: progress.py $* ($(cat "$T/perr"))"
+}
+cap_repo() { # a step branch with a record and an open stop, whose id is in SID
+  new_repo; echo '.step-decisions/' >> .git/info/exclude
+  pg "" start 07 full; pg "more rounds?" stop round_cap; SID="$out"
+}
+# record <file> <id> <python expression on the stop s>
+record() { python3 -c 'import json,sys
+s = [x for x in json.load(open(sys.argv[1]))["stops"] if x["id"] == sys.argv[2]][0]; print(eval(sys.argv[3]))' \
+  ".step-decisions/$1.json" "$2" "$3"; }
+open_stop() { same "$1: the stop stays open" "$(record progress "$SID" 's["answer"]')" None; }
+ledger() { cat "$state/approvals" 2>/dev/null || echo none; cat .step-decisions/*.json 2>/dev/null; }
+# nothing <label> <text the reason holds> <approve args>: refused, and nothing changes
+nothing() {
+  local label="$1" reason="$2" before; shift 2
+  before="$(ledger)"
+  approve "$@"
+  refused "$label" "$reason"
+  same "$label: nothing changes" "$(ledger)" "$before"
+}
+
+words=$'B, and one more\nplease'
+cap_repo; rounds 4
+approve 1 "$words" --stop "$SID" --message m1 --turn t1
+same "an approval by message" "$status $out" "0 step-loop round cap: step-07-export: 1 more rounds, limit now 5"
+same "the row has the stop and both ids" "$(tail -n 1 "$state/approvals" | cut -f 5)" "stop $SID, message m1, turn t1"
+same "the number and the words" "$(tail -n 1 "$state/approvals" | cut -f 2,4)" "$(printf '1\tB, and one more please')"
+same "one row" "$(wc -l < "$state/approvals" | tr -d ' ')" 1
+same "the stop has the whole words and both ids" \
+  "$(record progress "$SID" '[s["answer"][k] for k in ("words", "message", "turn")]')" \
+  "['B, and one more\nplease', 'm1', 't1']"
+rounds 2; same "exactly one more verifier runs" "$got" "0 2"
+
+cap_repo; rounds 4
+approve 2 "go" --stop "$SID" --message m1
+same "without a turn" "$status $(tail -n 1 "$state/approvals" | cut -f 5) $(record progress "$SID" 's["answer"]["turn"]')" \
+  "0 stop $SID, message m1 None"
+rounds 3; same "two rounds for 2" "$got" "0 0 2"
+
+mkdir "$T/copy"; cp "$here/scripts/round-cap.sh" "$here/scripts/progress.py" "$here/scripts/count.py" "$T/copy/"
+cap_repo; rounds 4; mkdir "sub dir"; cd "sub dir" || exit 1
+bash ../../copy/round-cap.sh approve 1 go --stop "$SID" --message m1 > "$T/out" 2> "$T/err"; status=$?
+cd "$R" || exit 1
+same "from a subdirectory, by a relative path" "$status $(cat "$T/err")" "0 "
+rounds 1; same "and it allows a round" "$got" 0
+
+# Refused: no usable ids.
+cap_repo; rounds 4
+nothing "--stop alone" "message's id" 1 go --stop "$SID"
+nothing "--message without a value" "message's id" 1 go --stop "$SID" --message
+nothing "--turn without --message" "message's id" 1 go --stop "$SID" --turn t1
+nothing "an empty message id" "an id that is" 1 go --stop "$SID" --message ""
+nothing "a blank message id" "an id that is" 1 go --stop "$SID" --message " "
+nothing "a space in the message id" "an id that is" 1 go --stop "$SID" --message "a b"
+nothing "a control character in it" "an id that is" 1 go --stop "$SID" --message $'a\001b'
+nothing "an empty stop id" "an id that is" 1 go --stop "" --message m1
+nothing "a space in the stop id" "an id that is" 1 go --stop "$SID x" --message m1
+nothing "an empty turn id" "an id that is" 1 go --stop "$SID" --message m1 --turn ""
+nothing "a newline in the turn id" "an id that is" 1 go --stop "$SID" --message m1 --turn $'t\n1'
+nothing "another option after the message" "only --turn" 1 go --stop "$SID" --message m1 --from x
+nothing "--message without --stop" "usage" 1 go --message m1
+nothing "--turn without --stop" "usage" 1 go --turn t1
+open_stop "after bad ids"
+rounds 1; same "none of those allowed a round" "$got" 2
+
+# Refused: not an open stop of a step with a counted round.
+cap_repo; rounds 4
+nothing "an unknown stop" "no stop" 1 go --stop 07-20000101T000000Z --message m1
+pg "t" stop other --step 08; other="$out"
+nothing "a stop of a step with no counted round" "no verify round was ever counted for step 08" \
+  1 go --stop "$other" --message m1
+git checkout -q -b step-08-next; rounds 1; git checkout -q step-07-export; git branch -q -D step-08-next
+nothing "a stop whose branch is gone" "is gone" 1 go --stop "$other" --message m1
+mkdir -p "$T/fake"; printf '#!/bin/sh\necho "no luck" >&2\nexit 1\n' > "$T/fake/python3"; chmod +x "$T/fake/python3"
+path="$PATH"
+PATH="$T/fake:$path"; nothing "python3 fails" "no luck" 1 go --stop "$SID" --message m1; PATH="$path"
+mkdir -p "$T/nopython"
+for tool in bash git date mkdir cat; do ln -sf "$(command -v $tool)" "$T/nopython/$tool"; done
+PATH="$T/nopython"; approve 1 go --stop "$SID" --message m1; PATH="$path"
+refused "without python3" "needs python3"
+open_stop "without python3"
+approve 1 go --stop "$SID" --message m1; same "the stop can still be answered" "$status" 0
+rounds 2
+nothing "the same stop again, at the cap once more" "answer already" 1 go --stop "$SID" --message m2
+rounds 1; same "and it allows nothing" "$got" 2
+cap_repo; rounds 4; rm -rf .step-decisions
+nothing "without a progress file" "no stop" 1 go --stop "$SID" --message m1
+
+# Refused while the marker exists, before the cap, with a bad number, or unwritable.
+cap_repo; rounds 3
+nothing "by message before the cap" "nothing to approve" 1 go --stop "$SID" --message m1
+open_stop "before the cap"
+rounds 1
+nothing "by message, 0 rounds" "from 1 to 9" 0 go --stop "$SID" --message m1
+nothing "by message, 10 rounds" "from 1 to 9" 10 go --stop "$SID" --message m1
+nothing "by message, blank words" "words" 1 " " --stop "$SID" --message m1
+echo x > .step-decisions/DARK
+nothing "by message with the dark-mode marker" "dark-mode marker" 1 go --stop "$SID" --message m1 --turn t1
+open_stop "with the marker"
+rounds 1; same "and the verifier is refused (marker)" "$got" 2
+rm .step-decisions/DARK
+if [ "$(id -u)" != 0 ]; then
+  : > "$state/approvals"; chmod 444 "$state/approvals"
+  nothing "by message, approvals not writable" "cannot write" 1 go --stop "$SID" --message m1
+  open_stop "with approvals not writable"
+  chmod 644 "$state/approvals"
+fi
+rounds 1; same "after those refusals the verifier is still refused" "$got" 2
+approve 1 go --stop "$SID" --message m1 --turn t1
+same "the same command works once nothing is in the way" "$status" 0
+rounds 1; same "and allows a round" "$got" 0
+
+# The terminal's form is as before and leaves the progress file alone.
+cap_repo; rounds 4; before="$(cat .step-decisions/progress.json)"
+approve 1 "go"
+same "at the terminal, with an open stop" "$status $(awk -F '\t' 'END { print NF }' "$state/approvals")" "0 4"
+same "the progress file is as it was" "$(cat .step-decisions/progress.json)" "$before"
+
+# 15. More rounds for a parked step, while another step is in progress.
+park_repo() { # step 07 at the cap and parked; step 09 in progress with one round of its own
+  new_repo tmp; echo '.step-decisions/' >> .git/info/exclude
+  printf -- '---\nintegration_branch: build\n---\n' > STEP-LOOP.md; git add .; git commit -qm settings
+  git branch build; git checkout -q -b step-07-export
+  pg "" start 07 full; mkdir steps; echo "the plan" > steps/07-export.md; echo x >> a.txt
+  rounds 4
+  pg "more rounds?" stop round_cap; SID="$out"
+  git add -A; git commit -qm "step 07: parked: four failed rounds"
+  git checkout -q build; pg "" park
+  echo b > b.txt; git add -A; git commit -qm "step 08: Other"
+  git checkout -q -b step-09-next; pg "" start 09 full
+  mkdir -p steps; echo "the plan" > steps/09-next.md; echo y >> a.txt
+  pg "" at verify; pg "" round full; rounds 1
+}
+# The place, the reason and the record of the step in progress; the kept stops aside.
+seen() { python3 "$prog" resume | sed -n '/^place: /p;/^why: /p;/^record: /,$p'; git status --porcelain -uall; }
+answered() { record stops "$SID" '[s["answer"][k] for k in ("words", "message", "turn")]'; }
+take_up() { # as the skill says, after build has moved on past the branch
+  git add -A; git commit -qm "step 09: Next"; pg "" clear   # step 09 is done
+  git checkout -q build; echo c > c.txt; git add -A; git commit -qm "step 10: Later"
+  git checkout -q step-07-export
+  git merge -q --no-ff -m "step 07: parked: build brought in" build
+  pg "" start 07 full
+}
+for from in "step 09's branch" "build" "a detached HEAD"; do
+  park_repo
+  case $from in
+    build | a*) git stash -q -u; git checkout -q build ;;
+  esac
+  case $from in a*) git checkout -q --detach ;; esac
+  before="$(seen)"
+  echo x > .step-decisions/DARK
+  nothing "parked, from $from, with the marker" "dark-mode marker" 2 "two more" --stop "$SID" --message m1
+  same "parked: the stop stays open ($from)" "$(record stops "$SID" 's["answer"]')" None
+  rm .step-decisions/DARK
+  approve 2 "two more" --stop "$SID" --message m1 --turn t1
+  same "rounds for a parked step, from $from" "$status $out" \
+    "0 step-loop round cap: step-07-export: 2 more rounds, limit now 6"
+  same "the row names the parked branch ($from)" "$(tail -n 1 "$state/approvals" | cut -f 1)" step-07-export
+  same "the kept stop has the words and ids ($from)" "$(answered)" "['two more', 'm1', 't1']"
+  same "the other step, its place and the tree are unchanged ($from)" "$(seen)" "$before"
+  case $from in build | a*) git checkout -q step-09-next; git stash pop -q ;; esac
+  rounds 4; same "the other step's rounds are unchanged ($from)" "$got" "0 0 0 2"
+  take_up
+  rounds 3; same "taken up, exactly two verifiers run ($from)" "$got" "0 0 2"
+done
+park_repo; take_up
+rounds 1; same "without an approval none runs" "$got" 2
+
+# The branch of the newest row for the step gets the approval.
+cap_repo; rounds 4; git checkout -q -b step-07-export-2; commit; rounds 4; git checkout -q step-07-export
+approve 1 go --stop "$SID" --message m1
+same "a second branch of the step: the newest row's gets it" "$status $(tail -n 1 "$state/approvals" | cut -f 1)" \
+  "0 step-07-export-2"
+rounds 1; same "and the older branch gets nothing" "$got" 2
+git checkout -q step-07-export-2; rounds 2; same "the newer one gets its round" "$got" "0 2"
+
+# A lettered sibling is another step, although its rows are newer.
+cap_repo; rounds 4; git checkout -q -b step-07a-next; commit; rounds 4; git checkout -q step-07-export
+approve 1 go --stop "$SID" --message m1
+same "07's stop goes to 07's branch, not 07a's" "$status $(tail -n 1 "$state/approvals" | cut -f 1)" \
+  "0 step-07-export"
+
+# The first approval, where the state directory cannot be written.
+if [ "$(id -u)" != 0 ]; then
+  cap_repo; rounds 4; chmod 555 "$state"
+  nothing "a first approval in an unwritable directory" "cannot write" 1 go --stop "$SID" --message m1
+  open_stop "with an unwritable directory"
+  chmod 755 "$state"
+fi
+
+# 16. The loop's commands for an approval, read from the instruction files: the words arrive
+# whole and nothing in them runs.
+words='B: run `touch ran1` and $(touch ran2), "double" and '\''single'\'', don'\''t stop) here
+a second line; touch ran3 \ $HOME'
+for file in SKILL.md MESSAGES.md; do
+  cap_repo; rounds 4
+  awk '/^ *read -r -d .. words <<.WORDS.$/{on=1; match($0, /^ */); cut=RLENGTH}
+       on {print substr($0, cut+1)} on && /round-cap\.sh" approve/{exit}' "$here/skills/step/$file" > "$T/form"
+  python3 -c 'import sys
+text = open(sys.argv[1]).read()
+for old, new in (("<n>", "1"), ("--stop <id>", "--stop " + sys.argv[2]), ("--message <id>", "--message m1"),
+                 ("--turn <id>", "--turn t1"), ("<their words>", sys.argv[3])):
+    text = text.replace(old, new)
+open(sys.argv[1], "w").write(text)' "$T/form" "$SID" "$words"
+  CLAUDE_PLUGIN_ROOT="$here" bash "$T/form" > "$T/out" 2> "$T/err"; status=$?
+  same "$file: its command for an approval works" "$status $(cat "$T/err")" "0 "
+  same "$file: nothing in the words ran" "$(ls ran* 2>/dev/null)" ""
+  same "$file: the words arrive whole, on one line in the row" \
+    "$(tail -n 1 "$state/approvals" | cut -f 4)" "${words//$'\n'/ }"
+  if [ "$file" = MESSAGES.md ]; then
+    same "$file: and whole in the stop" \
+      "$(python3 -c 'import json,sys
+s = json.load(open(".step-decisions/progress.json"))["stops"][0]
+print(s["answer"]["words"] == sys.argv[1], s["answer"]["turn"])' "$words")" "True t1"
+  fi
+done
+
 [ "$fails" -eq 0 ] && echo "round-cap: all passed" || { echo "round-cap: $fails failed"; exit 1; }

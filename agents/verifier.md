@@ -27,7 +27,9 @@ Never create, edit or remove anything under its `unattended_log` directory (defa
 
 Then read the rules file, the step's brief and the conventions in `PLAN.md`, the
 issue the brief names if steps have issues, its plan in `steps/NN-<slug>.md`, and
-the uncommitted changes (`git status`, `git diff`, and new files).
+the uncommitted changes (`git status`, `git diff`, and new files), and, if you have been
+given a `git diff` command for the changes to judge, what that shows: part of them is
+committed, and none of it has been verified.
 
 If the orchestrator gives you the tier `lite`, the step is a small one whose plan the
 implementer wrote. Run checks 1, 2, 4, 5, 6 and 7. In check 2, read each criterion's
@@ -119,8 +121,8 @@ Check, in this order:
      the operator reviews them), or anything `operator_decisions` lists.
 6. **Scope.** Files changed that the plan did not call for, work belonging to later
    steps, and interfaces that differ from the plan without an obvious reason.
-   Scope listed in the plan under "Orchestrator additions", "Operator answers" or
-   "Dark-mode answers" is approved.
+   Scope listed in the plan under "Orchestrator additions", "Operator answers",
+   "Dark-mode answers" or "Routine answers" is approved.
 7. **Leftovers.** No process from the implementer's run is still alive
    (`ps -eo pid,ppid,etime,args`, adding `--forest` on Linux), and its scratch
    files are gone. A leftover is a note, not blocking, unless it changes the gate's
