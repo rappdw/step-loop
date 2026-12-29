@@ -1,0 +1,659 @@
+#!/usr/bin/env bash
+# Tests scripts/progress.py, which records the step in progress and says where to go on.
+# Git, the script and scripts/round-cap.sh are real; the workers' edits are made here.
+# Writes only to a temp directory, which it removes. Linux and macOS.
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")/.." && pwd -P)"
+script="$here/scripts/progress.py"
+cap="$here/scripts/round-cap.sh"
+# The fingerprint, read from the skill so it cannot drift.
+eval "$(awk '/^       fp\(\) \( set -o pipefail/{on=1} on{print} on&&/\|\| echo unknown \)$/{exit}' \
+        "$here/skills/step/SKILL.md" | sed 's/^       //')"
+command -v fp > /dev/null || { echo "FAIL: no fp() in skills/step/SKILL.md"; exit 1; }
+eval "$(awk '/^       snap\(\) \( d=/{on=1} on{print} on&&/echo "\$t" \)$/{exit}' \
+        "$here/skills/step/SKILL.md" | sed 's/^       //')"
+command -v snap > /dev/null || { echo "FAIL: no snap() in skills/step/SKILL.md"; exit 1; }
+
+T="$(cd "$(mktemp -d)" && pwd -P)"; trap 'chmod -R u+rwX "$T" 2>/dev/null; rm -rf "$T"' EXIT
+mkdir "$T/home"
+export HOME="$T/home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CEILING_DIRECTORIES="$T"
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OPTIONAL_LOCKS CLAUDE_PROJECT_DIR XDG_CONFIG_HOME
+unset PYTHONDONTWRITEBYTECODE PYTHONPYCACHEPREFIX
+fails=0
+pass() { echo "ok   $1"; }
+bad()  { echo "FAIL $1"; fails=$((fails+1)); }
+same() { if [ "$2" = "$3" ]; then pass "$1"; else bad "$1 (wanted: $3; got: $2)"; fi; }
+has()  { case $2 in *"$3"*) pass "$1" ;; *) bad "$1 (no '$3' in: $2)" ;; esac; }
+
+# ---- a template repository: build, and step-07-export on it ----
+P=.step-decisions/progress.json
+tmpl="$T/tmpl"
+mkdir "$tmpl"; cd "$tmpl" || exit 1
+git init -q; git config user.email t@example.invalid; git config user.name t
+git config commit.gpgsign false
+printf -- '---\nintegration_branch: build\n---\n' > STEP-LOOP.md
+echo '.step-decisions/' > .gitignore
+echo plan > PLAN.md; echo '{}' > COUNT.jsonl; echo code > src.txt
+git add .; git commit -qm init
+git checkout -q -b build
+git checkout -q -b step-07-export
+
+n=0
+new() { n=$((n+1)); R="$T/repo $n"; cp -Rp "$tmpl" "$R"; cd "$R" || exit 1; }
+
+# p <args>: run the script; sets status, out, err. say <stdin> <args>: the same with stdin.
+p() { python3 "$script" "$@" > "$T/out" 2> "$T/err" < /dev/null; status=$?
+      out="$(cat "$T/out")"; err="$(cat "$T/err")"; }
+say() { local in="$1"; shift
+        printf '%s' "$in" | python3 "$script" "$@" > "$T/out" 2> "$T/err"; status=$?
+        out="$(cat "$T/out")"; err="$(cat "$T/err")"; }
+# must <args>: a command a case is built from, which has to work.
+must() { p "$@"; [ "$status" = 0 ] || bad "set-up: progress.py $* (exit $status: $err)"; }
+must_say() { say "$@"; [ "$status" = 0 ] || bad "set-up: progress.py $2 (exit $status: $err)"; }
+file() { if [ -L $P ]; then echo "link $(readlink $P)"; elif [ -d $P ]; then echo dir
+         elif [ -f $P ]; then cat $P; else echo none; fi; }
+# place <label> <wanted>: resume names exactly that place, once, and writes nothing.
+place() {
+  local before lines
+  before="$(file)"
+  p resume
+  lines="$(printf '%s\n' "$out" | grep -c '^place:')"
+  if [ "$status" = 0 ] && [ "$lines" = 1 ] && [ "$(printf '%s\n' "$out" | head -n 1)" = "place: $2" ] \
+      && [ "$(file)" = "$before" ]; then
+    pass "$1"
+  else
+    bad "$1 (wanted: place: $2; exit $status; got: $(printf '%s\n' "$out" | head -n 2) $err)"
+  fi
+}
+why() { has "$1" "$(printf '%s\n' "$out" | grep '^why: ')" "$2"; }
+# refused <label> <args...>: exit 1, a reason on stderr, the file as it was, no neighbour.
+# refused_in <label> <stdin> <args...>: the same with stdin.
+refused() { local label="$1"; shift; refused_in "$label" "" "$@"; }
+refused_in() {
+  local label="$1" in="$2" before; shift 2
+  before="$(file)"
+  say "$in" "$@"
+  if [ "$status" = 1 ] && [[ $err == "step-loop progress: "* ]] && [ "$(file)" = "$before" ] \
+      && [ ! -e $P.tmp ]; then pass "$label"
+  else bad "$label (exit $status; stderr: $err)"; fi
+}
+
+plan()  { mkdir -p steps; echo "the plan" > steps/07-export.md; }
+work()  { echo change >> src.txt; echo new > new.txt; }
+books() { echo done >> PLAN.md; echo '{"step":"07"}' >> COUNT.jsonl; }
+commit() { git add -A; git commit -q --allow-empty -m "${1:-step 07: Export}"; }
+
+# States the loop passes through, each a fresh repository.
+started()  { new; must start 07 full; }
+planned()  { started; plan; must at build; }
+built()    { planned; work; must at verify; }
+failed()   { built; must round full; must_say "a finding" verdict FAIL; }
+passing()  { built; must round full; must verdict PASS; }
+# field <python expression on the record r>
+field() { python3 -c 'import json,sys
+r = json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' $P "$1"; }
+# edit_record <file> <python that changes the record r>: write the changed copy to $P
+edit_record() { python3 -c 'import json,sys
+r = json.load(open(sys.argv[1])); exec(sys.argv[3]); json.dump(r, open(sys.argv[2], "w"))' "$1" $P "$2"; }
+
+# ---- 1. one place: every row of both tables ----
+new;                        place "no record, a step branch with nothing on it" plan
+echo x > u;                 place "no record, a step branch with an untracked file" ask
+new; echo x >> src.txt;     place "no record, a step branch with a changed file" ask
+new; commit;                place "no record, a step branch with a commit of its own" ask
+new; git checkout -q build; place "no record, on build, clean" none
+echo x > u;                 place "no record, on build, an untracked file" none
+echo x >> src.txt;          place "no record, on build, a changed tracked file" ask
+git checkout -q src.txt; git checkout -q --detach
+                            place "no record, detached, clean" none
+echo x >> src.txt;          place "no record, detached, a changed file" ask
+new; git checkout -q build; echo x >> src.txt; git add src.txt
+                            place "no record, on build, a staged change" ask
+
+started;                    place "start of a full step" plan
+new; must start 07 lite;    place "start of a lite step" build
+new; must start 07 trivial; place "start of a trivial step" build
+planned;                    place "build with a plan only" build
+built; must at build;       place "build with built work" build
+built;                      place "verify with built work" verify
+passing;                    place "passed with built work" verify
+planned; must at verify;    place "verify with a plan only" build
+started; must at verify;    place "verify with nothing at all" plan
+new; commit; must start 07 full; must at verify
+                            place "verify, nothing built, clean with a commit of its own" pr
+must at passed;             place "passed, nothing built, clean with a commit of its own" pr
+started; must at build;     place "build without a plan" plan
+new; must start 07 lite;    must at verify
+                            place "a lite step with nothing built and no plan" build
+
+# A plan with the same number, committed before the branch.
+old_plan() { new; git checkout -q build; mkdir steps; echo "an older plan" > steps/07-old.md
+             commit "an older plan"; git checkout -q step-07-export; git merge -q --ff-only build; }
+old_plan; must start 07 full; must at build
+place "build with only an older plan of that number" plan
+work; must at verify
+place "built work with only an older plan" ask
+why "the reason says there is no plan" "no plan"
+old_plan; must start 07 full; echo "the new plan" >> steps/07-old.md; work; must at verify
+place "an old plan file that was rewritten is this step's plan" verify
+old_plan; echo "" > steps/07-empty.md; : > steps/07-empty.md; must start 07 full; must at build
+place "an empty plan file is no plan" plan
+
+passing; books; commit;     place "what passed is committed, pr not recorded" pr
+must at pr;                 place "committed and recorded" pr
+
+# Another branch is checked out.
+planned; commit; must at pr; git checkout -q build
+place "another branch, clean: the recorded branch decides" pr
+echo x > u;                 place "another branch with an untracked file" ask
+why "the reason says the branch is not checked out" "not checked out"
+rm u; echo x >> src.txt;    place "another branch with a changed file" ask
+
+# ---- 2. uncommitted work gets a full round ----
+built;                      place "uncommitted work at verify" verify
+built; must round full;     place "with a round open" verify
+passing;                    place "at passed" verify
+books;                      place "at passed with the row and line written" verify
+passing; echo "answers" >> steps/07-export.md
+                            place "the plan edited after the verdict" verify
+built; echo "frozen" >> steps/07-export.md
+                            place "the plan edited after verify" verify
+
+# ---- 3. missing, damaged or at odds ----
+new; plan;                  place "missing, with a plan only" ask
+case $out in *"
+record: "*) bad "a record: line with no file" ;; *) pass "no record: line with no file" ;; esac
+why "without a record: the reason names untracked files" "changed or untracked files"
+new; commit; p resume;      why "without a record: the reason names own commits" "commits of its own"
+new; git checkout -q build; echo x >> src.txt; p resume
+why "without a record, on build: the reason names a tracked file" "a tracked file is changed"
+
+# One good record with a failed, a passed and an open round, an answered and an open stop.
+built; must round full; must_say "a finding" verdict FAIL; must round recheck; must verdict PASS
+must round lite
+must_say "answered" stop decision; answered="$out"
+must_say "yes" answer "$answered" --message m1 --turn t1
+must_say "open" stop ci_red
+cp $P "$T/good.json"
+place "the good record the damaged ones are made from" verify
+has "it has a record: line" "$out" "
+record: {
+  \"v\": 1,"
+damaged() { # damaged <label> <python that changes the record r>
+  edit_record "$T/good.json" "$2"
+  place "damaged: $1" ask
+  why "damaged is the reason: $1" "damaged"
+  case $out in *"
+record: "*|*"
+open stop: "*) bad "a damaged record is printed: $1" ;; esac
+}
+damaged "another v" 'r["v"] = 2'
+damaged "v as true" 'r["v"] = True'
+damaged "a key missing" 'del r["escalated"]'
+damaged "a key too many" 'r["extra"] = 1'
+damaged "a step that is none" 'r["step"] = "x7"; r["branch"] = "step-x7-export"; r["stops"] = []'
+damaged "an unknown tier" 'r["tier"] = "huge"'
+damaged "an unknown escalation" 'r["escalated"] = "full"'
+damaged "an unknown stage" 'r["at"] = "review"'
+damaged "a wrong branch" 'r["branch"] = "step-08-export"'
+damaged "a branch that is a revision" 'r["branch"] = "step-07-export~1"'
+damaged "a branch with two dots" 'r["branch"] = "step-07-export..x"'
+damaged "a branch with a reflog selector" 'r["branch"] = "step-07-export@{1}"'
+damaged "a branch that is no string" 'r["branch"] = 7'
+damaged "a head that is no id" 'r["head"] = "HEAD"'
+damaged "a tree that is no id" 'r["tree"] = "HEAD"'
+damaged "a time that is none" 'r["started"] = "today"'
+damaged "rounds that are no list" 'r["rounds"] = {}'
+damaged "a round that is no object" 'r["rounds"][0] = "full"'
+damaged "a round without its verdict key" 'del r["rounds"][2]["verdict"]'
+damaged "a round with a key too many" 'r["rounds"][0]["extra"] = 1'
+damaged "a round of an unknown kind" 'r["rounds"][0]["kind"] = "review"'
+damaged "a round whose tree is no id" 'r["rounds"][0]["tree"] = "HEAD"'
+damaged "an unknown verdict" 'r["rounds"][1]["verdict"] = "MAYBE"'
+damaged "a FAIL without findings" 'r["rounds"][0]["blocking"] = None'
+damaged "a FAIL with blank findings" 'r["rounds"][0]["blocking"] = " "'
+damaged "a PASS with findings" 'r["rounds"][1]["blocking"] = "x"'
+damaged "an open round with findings" 'r["rounds"][2]["blocking"] = "x"'
+damaged "stops that are no list" 'r["stops"] = {}'
+damaged "a stop that is no object" 'r["stops"][1] = "07-20260131T090000Z"'
+damaged "a stop with only an id" 'r["stops"] = [{"id": "x"}]'
+damaged "a stop without a key" 'del r["stops"][1]["sent"]'
+damaged "a stop with a key too many" 'r["stops"][1]["extra"] = 1'
+damaged "a stop id of another form" 'r["stops"][1]["id"] = "07-now"'
+damaged "a stop id of another step" 'r["stops"][1]["id"] = "08-20260131T090000Z"'
+damaged "two stops with one id" 'r["stops"][1]["id"] = r["stops"][0]["id"]'
+damaged "a stop of an unknown reason" 'r["stops"][1]["reason"] = "boredom"'
+damaged "a stop with blank text" 'r["stops"][1]["text"] = " "'
+damaged "a stop whose text is no string" 'r["stops"][1]["text"] = 1'
+damaged "sent that is no boolean" 'r["stops"][1]["sent"] = 0'
+damaged "an answer that is no object" 'r["stops"][0]["answer"] = "yes"'
+damaged "an answer without a key" 'del r["stops"][0]["answer"]["time"]'
+damaged "an answer with a key too many" 'r["stops"][0]["answer"]["extra"] = 1'
+damaged "an answer with blank words" 'r["stops"][0]["answer"]["words"] = " "'
+damaged "an answer whose message is no string" 'r["stops"][0]["answer"]["message"] = 1'
+damaged "an answer with a blank turn" 'r["stops"][0]["answer"]["turn"] = ""'
+damaged "a turn without a message" 'r["stops"][0]["answer"]["message"] = None'
+damaged "an answer at no time" 'r["stops"][0]["answer"]["time"] = "today"'
+for content in "" '{"v": 1, "step": "07"' '[]'; do
+  new; mkdir .step-decisions; printf '%s' "$content" > $P
+  git checkout -q build
+  place "damaged, on a clean build: '$content'" ask
+  case $out in *"
+record: "*) bad "a record: line for a damaged file: '$content'" ;; esac
+  must clear; place "and clear removes it: '$content'" none
+done
+new; mkdir .step-decisions; ln -s nowhere $P; place "damaged: a dangling symlink" ask
+must clear; [ ! -L $P ] && pass "clear removes a symlink" || bad "the symlink stays"
+new; mkdir -p .step-decisions; must start 07 full; mv $P saved.json; ln -s ../saved.json $P
+place "damaged: a symlink to a good record" ask
+new; mkdir -p $P;           place "damaged: a directory" ask
+must clear;                 [ ! -e $P ] && pass "clear removes an empty directory" || bad "the directory stays"
+must clear;                 pass "clear with no record exits 0"
+
+built; echo more >> src.txt
+place "at odds: a file touched after verify" ask
+why "the reason names the path" "src.txt"
+built; echo u > later.txt;  place "at odds: an untracked file added after verify" ask
+built; echo more >> PLAN.md
+place "at odds: PLAN.md touched at verify" ask
+built; echo more >> COUNT.jsonl
+place "at odds: COUNT.jsonl touched at verify" ask
+passing; echo more >> src.txt
+place "at odds: a file touched after the pass" ask
+built; for i in 1 2 3 4 5 6; do echo $i > extra$i; done; place "at odds: six new files" ask
+has "the reason names five of them" "$(printf '%s\n' "$out" | grep '^why: ')" "extra5, ..."
+started; echo more >> src.txt
+place "at odds: a source file touched during plan" ask
+started; plan;              place "a plan written during plan is not at odds" plan
+built; commit "by hand";    place "at odds: a commit nobody recorded" ask
+passing; echo more >> src.txt; commit
+place "at odds: a commit that is not what passed" ask
+passing; commit; git commit -q --allow-empty -m "step 07: more"
+place "at odds: two commits after the pass" ask
+passing; commit "step 07: parked: four failed rounds"
+place "at odds: a parking commit with the tree that passed" ask
+passing; commit; echo more >> src.txt
+place "at odds: the commit of what passed, then a change" ask
+new; must start 07 full; must at pr
+place "at odds: pr with nothing committed" ask
+planned; commit; must at pr; echo more >> src.txt
+place "at odds: a change after the commit" ask
+built; git branch -q -D build
+place "at odds: no integration branch" ask
+new; git branch -q -D build; place "no record and no integration branch" ask
+built
+python3 -c 'import json,sys
+r = json.load(open(sys.argv[1])); r["tree"] = "1" * 40; json.dump(r, open(sys.argv[1], "w"))' $P
+place "at odds: a recorded tree that is gone" ask
+built; git checkout -q build; git stash -q -u; git checkout -q build; git branch -q -D step-07-export
+place "at odds: the recorded branch is gone" ask
+why "the reason says it is gone" "is gone"
+built; printf 'x' > locked; chmod 000 locked
+if [ "$(id -u)" != 0 ]; then place "at odds: a file git cannot read" ask; fi
+chmod 644 locked
+
+# Work that is gone.
+gone() { place "$1" ask; why "$1: it names git stash list" 'git stash list'; }
+built; git stash -q -u;          gone "verify after a stash, on the branch"
+git checkout -q build;           gone "verify after a stash, seen from build"
+git checkout -q step-07-export; git stash pop -q
+place "and back to its place once popped" verify
+built; git checkout -q src.txt; rm new.txt
+gone "verify with only the plan left"
+passing; books; git checkout -q src.txt; rm new.txt
+gone "passed with only the plan, the row and the line left"
+failed; git stash -q -u;         gone "build after a failed round, the work gone"
+git stash pop -q;                place "popped, build again" build
+failed; git checkout -q src.txt; rm new.txt
+gone "build after a failed round, only the plan left"
+failed; must at plan; git checkout -q src.txt; rm new.txt
+gone "plan after a failed round, the work gone"
+planned; rm steps/07-export.md;  gone "build with the recorded plan gone"
+started; plan; must at plan; rm steps/07-export.md
+gone "plan with the recorded plan gone"
+old_plan; must start 07 full; echo "the new plan" >> steps/07-old.md; must at build
+git checkout -q steps/07-old.md; gone "build with the plan gone and an older one there"
+old_plan; must start 07 full; echo "the new plan" >> steps/07-old.md; must at plan
+git checkout -q steps/07-old.md; gone "plan with the plan gone and an older one there"
+
+# Rows of the two tables that a change in one condition would break.
+built; mkdir -p steps; echo other > steps/08-other.md
+place "another step's plan added after verify" ask
+started; echo more >> PLAN.md; place "PLAN.md changed during plan" ask
+why "the reason says when, and the path" "during planning: PLAN.md"
+started; echo more >> COUNT.jsonl; place "COUNT.jsonl changed during plan" ask
+passing; commit; echo more >> PLAN.md
+place "PLAN.md edited after the commit of what passed" ask
+why "the reason says the branch moved" "not at the recorded commit"
+planned; must at passed; commit
+place "a commit after passed with only a plan" ask
+passing; git add -A; t="$(git write-tree)"
+o="$(git commit-tree -m other "HEAD^{tree}")"
+git reset -q "$(git commit-tree -p HEAD -p "$o" -m "step 07: Export" "$t")"
+place "a merge commit of what passed" ask
+planned; commit; must at pr; must at build
+place "a red CI run: build, on a clean branch with its commit" build
+echo more >> steps/07-export.md; must at verify
+place "then only the plan is edited, at verify" build
+must at passed;             place "and at passed" build
+planned; commit; must at pr; echo more >> src.txt; p resume
+why "the reason says the tree changed, and where" "the tree has changed: src.txt"
+new; must start 07 full; must at pr; p resume
+why "the reason says there is no commit" "no commit of its own"
+new; must start 07 lite; work; must at verify
+place "a lite step with built work and no plan" verify
+must at build;              place "a lite step at build with built work and no plan" build
+new; must start 07 trivial; work; must at verify
+place "a trivial step with built work and no plan" verify
+started; work; must at build
+place "a full step at build with built work and no plan" ask
+failed; git checkout -q src.txt
+place "a file undone during a build is not at odds" build
+built; echo x > "$(printf 'a\nplace: pr \303\251')"
+place "a file name with a newline and a letter outside ASCII" ask
+has "the reason shows the name escaped" "$out" 'a\nplace: pr \xe9'
+same "and the reason stays one line" "$(printf '%s\n' "$out" | sed -n '3p' | cut -c1-8)" "record: "
+mkdir -p "$T/plain"; cd "$T/plain" || exit 1
+p resume; same "outside a repository: ask, exit 0" "$status $(printf '%s\n' "$out" | head -n 1)" "0 place: ask"
+p clear; same "outside a repository a command records nothing" "$status ${err%%:*}" "1 step-loop progress"
+new; git checkout -q -b step-07a-next; plan; mv steps/07-export.md steps/07a-next.md
+must start 07a full; must at build
+place "a step with a letter" build
+must_say "a" stop decision
+case $out in 07a-[0-9]*Z) pass "a stop's id has the letter" ;; *) bad "stop id: $out" ;; esac
+
+# ---- what each command records ----
+# moved: a commit and a change that no record has seen yet
+moved() { echo "$1" >> src.txt; git commit -qam "$1"; echo "$1 again" >> src.txt; }
+noted() { # noted <label>: the record has HEAD and the tree as they are
+  same "$1 records head and tree" "$(field 'r["head"] + " " + r["tree"]')" "$(git rev-parse HEAD) $(snap)"
+}
+new; moved one; must start 07 full; noted start
+same "start writes a whole record" \
+  "$(field '[r[k] for k in ("v","step","branch","tier","escalated","at","rounds","stops")]')" \
+  "[1, '07', 'step-07-export', 'full', None, 'plan', [], []]"
+case $(field 'r["started"]') in 20??-??-??T??:??:??Z) pass "and the start time" ;; *) bad "started" ;; esac
+for stage in build verify passed pr plan; do
+  moved "$stage"; must at "$stage"; noted "at $stage"
+  same "at $stage sets the stage" "$(field 'r["at"]')" "$stage"
+done
+must at build
+for kind in full lite recheck; do
+  moved "$kind"; must round "$kind"; noted "round $kind"
+  same "round $kind sets stage verify and adds an open round" \
+    "$(field '[r["at"], r["rounds"][-1]["kind"], r["rounds"][-1]["verdict"], r["rounds"][-1]["blocking"], r["rounds"][-1]["tree"] == r["tree"]]')" \
+    "['verify', '$kind', None, None, True]"
+  t="$(field 'r["tree"]')"
+  moved "after $kind"
+  if [ "$kind" = lite ]; then
+    must verdict PASS
+    same "verdict PASS sets stage passed, no findings" \
+      "$(field '[r["at"], r["rounds"][-1]["verdict"], r["rounds"][-1]["blocking"]]')" "['passed', 'PASS', None]"
+  else
+    must_say "f" verdict FAIL
+    same "verdict FAIL sets stage build" "$(field 'r["at"]')" build
+  fi
+  noted "verdict after $kind"
+  same "the round keeps the tree it went out with" "$(field 'r["rounds"][-1]["tree"]')" "$t"
+  must at build
+done
+must round full
+kept_fields="$(field 'r["head"] + r["tree"] + r["at"]')"
+git add -A; git commit -qm more; git checkout -q build; echo x > elsewhere
+must_say "needed" stop operator; sid="$out"
+same "stop keeps reason and text, not sent" \
+  "$(field '[r["stops"][-1][k] for k in ("reason","text","sent","answer")]')" "['operator', 'needed', False, None]"
+must sent "$sid"
+must_say "go" answer "$sid"
+same "an answer without ids has none" \
+  "$(field '[r["stops"][-1]["answer"][k] for k in ("words","message","turn")]')" "['go', None, None]"
+case $(field 'r["stops"][-1]["answer"]["time"]') in 20??-??-??T??:??:??Z) pass "and a time" ;; *) bad "time" ;; esac
+must_say "needed" stop other; sid="$out"
+must_say "go" answer "$sid" --message m9
+same "a message without a turn" \
+  "$(field '[r["stops"][-1]["answer"][k] for k in ("message","turn")]')" "['m9', None]"
+same "stop, sent and answer leave head, tree and stage alone" \
+  "$(field 'r["head"] + r["tree"] + r["at"]')" "$kept_fields"
+for c in "at build" "round full" "verdict PASS"; do
+  refused "$c needs the step's branch, open round or not" $c
+done
+rm elsewhere; git checkout -q step-07-export
+printf 'bad \377 byte \303\251' > "$T/bytes"
+python3 "$script" verdict FAIL < "$T/bytes" > /dev/null 2>&1
+same "findings that are not UTF-8 are recorded" "$? $(field 'ascii(r["rounds"][-1]["blocking"])')" "0 'bad \ufffd byte \xe9'"
+python3 "$script" stop decision < "$T/bytes" > "$T/out" 2>&1
+same "so is a stop's text" "$? $(field 'ascii(r["stops"][-1]["text"])')" "0 'bad \ufffd byte \xe9'"
+python3 "$script" answer "$(cat "$T/out")" < "$T/bytes" > /dev/null 2>&1
+same "and an answer" "$? $(field 'ascii(r["stops"][-1]["answer"]["words"])')" "0 'bad \ufffd byte \xe9'"
+same "the file is ASCII" "$(LC_ALL=C tr -d '\000-\177' < $P | wc -c | tr -d ' ')" 0
+
+# A write that fails leaves the file and no neighbour. With no file size allowed, the
+# neighbour is made and cannot be filled.
+must_say "a" stop decision; sid="$out"
+before="$(file)"
+out="$( (ulimit -f 0; python3 "$script" sent "$sid" 2>&1) )"; status=$?
+same "a failed write" "$status ${out%%:*} $([ -e $P.tmp ] && echo neighbour)" "1 step-loop progress "
+same "leaves the file as it was" "$(file)" "$before"
+ln $P "$T/old-record"; echo junk > $P.tmp; must sent "$sid"
+same "a write puts a new file in place and leaves the old one whole" "$(cat "$T/old-record")" "$before"
+[ ! -e $P.tmp ] && pass "a neighbour left by a killed run is replaced" || bad "the neighbour stays"
+
+# ---- 4. stops and answers ----
+built
+refused_in "a stop needs a text" "" stop decision
+refused_in "white space is no text for a stop" "
+ " stop decision
+must_say "needed: A or B" stop decision; id="$out"
+case $id in 07-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) pass "a stop's id" ;;
+  *) bad "a stop's id: $id" ;; esac
+p resume;                   has "an open stop is listed" "$out" "open stop: $id (decision), not sent"
+must sent "$id"; p resume;  has "then as sent" "$out" "open stop: $id (decision), sent"
+ids="$id"
+for i in 1 2 3; do must_say "another" stop ci_red; ids="$ids $out"; done
+same "stops in one second have their own ids" "$(printf '%s\n' $ids | sort -u | wc -l | tr -d ' ')" 4
+same "each of the same form" "$(printf '%s\n' $ids | grep -cE '^07-[0-9]{8}T[0-9]{6}Z$')" 4
+before="$(file)"; say B answer "$id" --turn t1
+same "--turn alone is refused" "$status $(file)" "2 $before"
+must_say 'B, `do` it for $5 – "yes" é' answer "$id" --message m1 --turn t1
+got="$(python3 -c 'import json,sys
+a = [s for s in json.load(open(sys.argv[1]))["stops"] if s["id"] == sys.argv[2]][0]["answer"]
+print(a["words"], a["message"], a["turn"], sep="|")' $P "$id")"
+same "an answer keeps the words and both ids" "$got" 'B, `do` it for $5 – "yes" é|m1|t1'
+p resume
+case $out in *"open stop: $id "*) bad "an answered stop is still listed" ;; *) pass "an answered stop is not listed" ;; esac
+same "the other three are" "$(printf '%s\n' "$out" | grep -c '^open stop:')" 3
+refused_in "a second answer, under new ids, is refused" "A instead" answer "$id" --message m2 --turn t2
+refused_in "and without ids" "A instead" answer "$id"
+refused_in "an answer for an unknown id" B answer 07-20000101T000000Z
+refused_in "white space is no answer" " " answer "${ids##* }"
+refused "sent for an unknown id" sent 07-20000101T000000Z
+refused "sent for an answered stop" sent "$id"
+
+# Usage: exit 2, nothing written.
+usage() { local label="$1" before; shift; before="$(file)"; say words "$@"
+          same "usage: $label" "$status $(file)" "2 $before"; }
+usage "nothing"
+usage "an unknown command" go
+usage "an unknown stage" at review
+usage "a word that is not full" at build lite
+usage "an unknown kind" round review
+usage "an unknown verdict" verdict MAYBE
+usage "an unknown tier" start 07 huge
+usage "an unknown reason" stop nonsense
+usage "an unknown option" answer "${ids##* }" --from x
+usage "an option without a value" answer "${ids##* }" --message
+usage "resume with a word" resume now
+usage "start without a tier" start 07
+usage "start with a word too many" start 07 full now
+usage "clear with a word" clear all
+usage "verdict without an outcome" verdict
+usage "sent without an id" sent
+usage "stop with a word too many" stop decision now
+
+# Refusals of their own.
+built
+refused "start over a record" start 07 full
+refused "start over a record, another tier" start 07 lite
+refused "a verdict with no round" verdict PASS
+must round full
+refused_in "verdict FAIL needs a BLOCKING list" "" verdict FAIL
+refused_in "and white space is none" "  " verdict FAIL
+must verdict PASS
+refused "a second verdict for a round" verdict PASS
+refused_in "nor a FAIL after it" findings verdict FAIL
+git checkout -q -b step-08-next
+for c in "at build" "round full"; do
+  refused "$c on another branch" $c
+done
+git checkout -q build; refused "at on build" at build
+git checkout -q --detach; refused "at with a detached HEAD" at build
+new; refused "start for another step's number" start 08 full
+git checkout -q build;      refused "start on build" start 07 full
+new; refused "at without a record" at build
+
+# ---- 5. git status, fp and the index stay as they are ----
+new
+echo staged >> src.txt; git add src.txt; echo unstaged >> src.txt; echo u > untracked.txt; plan
+tree() { GIT_OPTIONAL_LOCKS=0 git status --porcelain -uall; GIT_OPTIONAL_LOCKS=0 fp; }
+index() { git hash-object --no-filters .git/index; }
+# A tracked file with an unchanged content and another time makes git want to write the
+# index. The time is years from the one the index has, however coarse the file system's.
+year=2000
+stale() { year=$((year+1)); touch -t ${year}01010000 PLAN.md; }
+quiet() { # quiet <stdin> <args>: the command works and leaves tree, fp and index alone
+  local t i t2 i2; t="$(tree)"; stale; i="$(index)"
+  say "$@"; i2="$(index)"; t2="$(tree)"; shift
+  if [ "$status" = 0 ] && [ "$t2" = "$t" ] && [ "$i2" = "$i" ]; then pass "$* leaves git alone"
+  else bad "$* leaves git alone (exit $status; $err)"; fi
+}
+case "$(tree)" in *unknown) bad "the fingerprint is unknown" ;; esac
+stale; i="$(index)"; git status > /dev/null
+[ "$(index)" != "$i" ] && pass "the set-up makes a plain git status write the index" \
+  || bad "the set-up does not reach the index"
+quiet "" resume
+quiet "" start 07 full
+quiet "" resume
+quiet "" at build
+quiet "" at verify
+quiet "" round full
+quiet "a finding" verdict FAIL
+quiet "" round recheck
+quiet "" verdict PASS
+quiet "text" stop decision
+sid="$out"
+quiet "" sent "$sid"
+quiet "B" answer "$sid"
+quiet "" at pr full
+quiet "" resume
+quiet "" clear
+quiet "" resume
+new; quiet "" resume
+git checkout -q build; quiet "" resume
+git checkout -q --detach; quiet "" resume
+planned; commit; git checkout -q build; quiet "" resume
+echo x > u; quiet "" resume
+[ ! -e $P.tmp ] && pass "no temporary file is left" || bad "a temporary file is left"
+
+new; : > .gitignore; commit "no ignore"
+refused "start where the directory is not ignored" start 07 full
+[ ! -e .step-decisions ] && pass "and nothing is created" || bad "something was created"
+new; echo "$P" > .gitignore; commit "only the file is ignored"
+refused "start where the temporary neighbour is not ignored" start 07 full
+[ ! -e .step-decisions ] && pass "nothing is created then either" || bad "something was created"
+started; : > .gitignore
+refused "a later command where it is no longer ignored" at build
+
+# ---- 6. the round cap ----
+new
+rounds_file=.git/step-loop/rounds
+hash_rounds() { if [ -e $rounds_file ]; then git hash-object --no-filters $rounds_file; ls -A .git/step-loop; else echo none; fi; }
+kept() { # kept <stdin> <args>: the command leaves the hook's record alone
+  local h; h="$(hash_rounds)"; say "$@"; shift
+  [ "$status" = 0 ] && [ "$(hash_rounds)" = "$h" ] || bad "$* leaves the hook's rounds alone (exit $status; $err)"
+}
+hook() { printf '{"tool_input":{"subagent_type":"step-loop:verifier"}}' | bash "$cap" > /dev/null 2>&1; hooked=$?; }
+kept "" start 07 full
+plan; work
+got=""
+for i in 1 2 3 4; do
+  kept "" round full
+  hook; got="$got$hooked"
+  [ "$(hash_rounds)" != none ] || bad "the hook recorded nothing"
+  kept "finding $i" verdict FAIL
+  kept "" at plan
+  kept "" at build
+  kept "" at verify
+  kept "" resume
+  kept "stopped" stop decision; sid="$out"
+  kept "" sent "$sid"
+  kept "go" answer "$sid"
+  kept "" clear
+  kept "" start 07 full
+done
+same "four rounds run" "$got" 0000
+kept "" at verify
+h="$(hash_rounds)"
+place "a restart finds the step" verify
+same "resume leaves the hook's rounds alone" "$(hash_rounds)" "$h"
+hook; same "and the fifth verifier is refused" "$hooked" 2
+if [ "$(id -u)" != 0 ]; then
+  chmod 000 .git/step-loop
+  place "resume does not need the hook's directory" verify
+  must at build
+  chmod 755 .git/step-loop
+fi
+
+# ---- 9. the record is enough to go on ----
+built; must round recheck
+findings='1. `src.txt` costs $5 and $(HOME)
+2. a "quoted" word, a \backslash and an é'
+must_say "$findings" verdict FAIL
+p resume
+got="$(printf '%s\n' "$out" | sed -n '/^record: /,$p' | sed 's/^record: //' | python3 -c 'import json,sys
+r = json.load(sys.stdin)["rounds"][-1]
+sys.stdout.buffer.write((r["kind"] + "|" + r["verdict"] + "|" + r["tree"] + "|" + r["blocking"]).encode("utf-8"))')"
+git add -A; t="$(git write-tree)"; git reset -q
+same "resume prints the failed round: kind, tree and the whole findings" "$got" "recheck|FAIL|$t|$findings"
+
+# ---- 10. escalation ----
+tier() { python3 -c 'import json,sys
+r = json.load(open(sys.argv[1])); print(r["tier"], r["escalated"], r["at"])' $P; }
+new; must start 07 lite; must at plan full
+same "at plan full moves a lite step up" "$(tier)" "full lite plan"
+must at plan full;          same "again, it stays lite" "$(tier)" "full lite plan"
+new; must start 07 trivial; must at verify full
+same "a trivial step too" "$(tier)" "full trivial verify"
+started; must at build full; same "a full step stays as it was" "$(tier)" "full None build"
+
+# ---- 11. importing count.py writes nothing into the plugin ----
+mkdir "$T/plugin"; cp "$here/scripts/progress.py" "$here/scripts/count.py" "$T/plugin/"
+new
+python3 "$T/plugin/progress.py" start 07 full > /dev/null 2>&1; same "the copy runs" "$?" 0
+python3 "$T/plugin/progress.py" resume > /dev/null 2>&1
+same "no __pycache__ beside the script" "$(ls -A "$T/plugin" | tr '\n' ' ')" "count.py progress.py "
+
+# ---- 12. where the file is ----
+built; mkdir -p "sub dir"; cd "sub dir" || exit 1
+p resume; same "from a subdirectory" "$(printf '%s\n' "$out" | head -n 1)" "place: verify"
+must at build; cd "$R" || exit 1
+same "and it writes the same file" "$(tier)" "full None build"
+[ ! -e "sub dir/.step-decisions" ] && pass "nothing under the subdirectory" || bad "a second file"
+setting() { # setting <STEP-LOOP.md line> <directory>
+  new; git checkout -q build
+  printf -- '---\n%b\nintegration_branch: "build"  # here\n---\n' "$1" > STEP-LOOP.md
+  echo "$2/" >> .gitignore; commit settings; git checkout -q step-07-export; git merge -q --ff-only build
+  must start 07 full
+  [ -f "$2/progress.json" ] && pass "the file is in $2 for $1" || bad "no $2/progress.json for $1"
+  place "and resume finds it there: $1" plan
+  [ ! -e .step-decisions ] && pass "not in the default place: $1" || bad "the default place was used: $1"
+}
+setting 'unattended_log: plain' plain
+setting 'unattended_log: notes/log/  # here' notes/log
+setting 'unattended_log: "quoted dir"  # here' 'quoted dir'
+setting "unattended_log: 'single/'\r" single
+setting 'unattended_log: first/\nunattended_log: second/' first
+new; git rm -q STEP-LOOP.md; commit "no settings"; must start 07 full
+[ -f $P ] && pass "without STEP-LOOP.md the file is in the default place" || bad "no default place"
+
+[ "$fails" -eq 0 ] && echo "progress: all passed" || { echo "progress: $fails failed"; exit 1; }
