@@ -100,7 +100,7 @@ if [ $# -gt 0 ]; then
   for marker in "${log%/}/DARK" "${log}DARK"; do
     [ ! -e "$marker" ] && [ ! -L "$marker" ] ||
       die "the dark-mode marker ($marker) exists, even if it has expired, so no approval is recorded." \
-        "An operator who is back types /step-loop:dark off first; until then, park the step."
+        "An operator who is back types /step-loop:dark off first, or sends it where dark_from_stops_to is true; until then, park the step."
   done
   [[ ${2:-} =~ ^[1-9]$ ]] || die "approve needs a number of rounds from 1 to 9"
   [[ ${3:-} == *[![:space:]]* ]] || die "approve needs the operator's words"

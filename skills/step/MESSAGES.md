@@ -147,9 +147,9 @@ not asked again.
   counts as `todo` again, although its row says `parked`: it is chosen in the table's order,
   after the step in progress. "For each step" says how to take it up.
 - A message from `stops_to` whose own words name an open stop, but which is unclear or asks
-  for what is ruled out: one reply that says what is missing. Reply to nothing else. A
-  message that asks for a run is no answer and settles nothing; whether the session's agent
-  may start one is for the skill `agent-start` to say.
+  for what is ruled out: one reply that says what is missing. Reply to nothing else but a
+  message about dark mode. A message that asks for a run is no answer and settles nothing;
+  whether the session's agent may start one is for the skill `agent-start` to say.
 
 ## Routine questions
 
@@ -186,3 +186,13 @@ Agreement is recorded and changes nothing. An **objection**:
   second objection to the same choice does nothing.
 
 No answer is no approval: the choice is the loop's, and the pull request says so.
+
+## Dark mode by message
+
+With `dark_from_stops_to: true` (read, like `stops_to`, from the committed file), a message from
+`stops_to` may switch dark mode, or answer a choice made in it: call the skill
+`step-loop:agent-dark` for such a message; it also says what is sent. Look for one when something
+arrives, before the first step and wherever you read the marker. Call it before the first step too
+if `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/dark.py" status` names a request without a reply, or a
+decision log has an answer that is not carried out. Without the key, no message switches dark
+mode: one reply says that only the typed command does here.

@@ -13,7 +13,8 @@ purpose, and run `/step-loop:init` there before the first `/step-loop:step`.
 
 > The commands are `/step-loop:init`, `/step-loop:step` and `/step-loop:dark`, with a **colon**.
 > `/step-loop/init` does nothing, and Claude cannot start these skills for you. With
-> `agent_start` set, it can start a run [through a fourth skill](#starting-without-a-person).
+> `agent_start` set, it can start a run [through another skill](#starting-without-a-person),
+> and with `dark_from_stops_to` set, switch dark mode [for a message of yours](#by-message).
 
 ## Install
 
@@ -33,9 +34,11 @@ Then, in the repository:
 /step-loop:dark off             # back: review what was decided, one at a time
 ```
 
-Those three skills run only when you type them; Claude does not start them on its own. A
-fourth, `step-loop:agent-start`, is for Claude alone and works only with `agent_start: true`:
-see [Starting without a person](#starting-without-a-person).
+Those three skills run only when you type them; Claude does not start them on its own. Two
+more are for Claude alone: `step-loop:agent-start`, which works only with `agent_start: true`
+(see [Starting without a person](#starting-without-a-person)), and `step-loop:agent-dark`, which
+acts on your messages about dark mode, and switches it only with `dark_from_stops_to: true`
+(see [By message](#by-message)).
 
 ## What is in it
 
@@ -45,6 +48,7 @@ see [Starting without a person](#starting-without-a-person).
 | Skill | `/step-loop:dark` | `on`, `off` or `status`. Dark mode, for when the operator is away; `off` reviews what was decided. |
 | Skill | `/step-loop:init` | Inspects the repository, asks what it cannot work out, writes `STEP-LOOP.md`, and a `PLAN.md` skeleton, `COUNT.jsonl` and `steps/` if missing. |
 | Skill | `step-loop:agent-start` | How the session's own agent starts a run, or goes on with a step in progress, where `agent_start: true`. It runs the loop of `/step-loop:step` from the same text. Nobody types it. |
+| Skill | `step-loop:agent-dark` | What the session does with a message from `stops_to` about dark mode: switches it on or off, sends the review and takes your answers. Nobody types it. |
 | Agent | `step-loop:planner` | Writes `steps/NN-<slug>.md`. Changes nothing else. |
 | Agent | `step-loop:implementer` | Builds the plan, runs the gate to green. Does not commit. |
 | Agent | `step-loop:verifier` | Judges the working tree against the plan and the criteria. No file-editing tools. |
@@ -54,6 +58,7 @@ see [Starting without a person](#starting-without-a-person).
 | Script | `scripts/count.py` | Checks and adds up `COUNT.jsonl`, and reads the workers' token use from their transcripts. |
 | Script | `scripts/progress.py` | Keeps the record of the step in progress and the open stops, and says where a restarted session goes on ([Picking up a step](#picking-up-a-step)). |
 | Script | `scripts/start.py` | Checks that `agent_start` allows a start, and asks `step_ready` whether a step can start. |
+| Script | `scripts/dark.py` | Writes and removes the dark-mode marker for a message, where `dark_from_stops_to` allows it, and remembers the requests, so that each message works once. |
 
 ## Per-repository settings: `STEP-LOOP.md`
 
@@ -79,12 +84,13 @@ of them writes it.
 | `tier_limits`, `trivial_paths`, `test_paths` | Step tiers: the size a `lite` step may reach, the documentation-only paths a `trivial` step may touch (never Markdown that is the product), and where tests live (editing an existing one sends a lighter step to the full loop). |
 | `full_recheck_paths` | Paths that need the full loop (default `[]`): a step that changes one runs in `full` and gets no [narrow recheck](#narrow-rechecks) after that. `["**"]` does this for every step. |
 | `fingerprint_ignored_paths` | Gitignored paths to include in the verifier's fingerprint (opt-in). |
-| `unattended_log` | The gitignored directory for the progress file, the kept stops, the dark-mode marker and decision logs (default `.step-decisions/`). |
+| `unattended_log` | The gitignored directory for the progress file, the kept stops, the dark-mode marker, decision logs and the requests about dark mode that came by message (default `.step-decisions/`). |
 | `stops_to` | The address that stops go to and that answers come from (default: none; see [Stops and answers by message](#stops-and-answers-by-message)). |
 | `stops_tool` | The tools that send a message (`send`), tell what became of it (`outcome`) and give an answer's sender and text (`read`). |
 | `routine_questions` | `wait` (default) or `proceed`: with `stops_to` set, the loop takes the recommended option on a routine question and says so. |
 | `agent_start` | `true` if the session's own agent may start a run (default `false`; see [Starting without a person](#starting-without-a-person)). |
 | `step_ready` | A command that may hold back the step the loop is about to start (default: none). |
+| `dark_from_stops_to` | `true` if a message from `stops_to` may switch dark mode (default `false`; no effect without `stops_to`; see [By message](#by-message)). |
 
 The prose sections, **Sandbox rules**, **Platform caveats** and **Notes**, carry the
 rest: commands never to run on this machine, what it cannot prove (carried as
@@ -109,7 +115,8 @@ to the loop, never loosen it.
   mutation list is frozen, a command that shows what changed since. In a narrow
   recheck, the command shows what changed since the last round instead.
 - No step starts while a row of `PLAN.md`'s Decisions table says `ASSUMED` (or,
-  outside dark mode, `DARK`).
+  outside dark mode, `DARK`), unless you have answered for that row
+  [by message](#by-message) and the answer waits in the decision log to be written.
 - It stops and asks on: a choice that is the operator's, four failed verify rounds, a
   verifier the round cap's hook refuses, a red or missing CI run, a merge refused because
   the branch's head moved, a host action, a model's refusal, a step this machine cannot
@@ -216,7 +223,8 @@ one, so an interrupted round counts too. A commit that parks a step does not cou
 nor does the merge that brings the integration branch into a parked branch. When the
 operator asks for more rounds, the orchestrator records the number with their words; that
 is refused before the cap is reached, and while the dark-mode marker exists, expired or
-not (the operator types `/step-loop:dark off` first). An approval that came by message
+not (switch dark mode off first: type `/step-loop:dark off`, or send it where
+`dark_from_stops_to` is `true`). An approval that came by message
 also needs the id of an open stop and the message's id, and is recorded on the branch of
 that stop's step, whatever is checked out, so it works for a parked step too. It needs
 `python3` and the stop as the loop recorded it, and it settles the stop. A verifier
@@ -339,8 +347,10 @@ python3 <step-loop>/scripts/count.py report [file]
 still runs, the lines are not checked, tokens are `null` and no progress is recorded. The
 round cap needs it only to record an approval that came by message. `scripts/start.py` needs
 it too: without it a run cannot be started by the agent, and with `step_ready` set the loop
-stops. A session that allows only listed commands has to allow `scripts/progress.py` as well
-as `count.py`, and `start.py` where `step_ready` is set.
+stops. `scripts/dark.py` needs it as well: without it dark mode cannot be switched by
+message. A session that allows only listed commands has to allow `scripts/progress.py` as well
+as `count.py`, `start.py` where `step_ready` is set, and `dark.py` where `dark_from_stops_to`
+is `true`.
 
 ## Dark mode
 
@@ -351,9 +361,10 @@ loop:
 - **decides** what it would have asked: it takes the recommended option on a
   planner's question or an `ASSUMED` Decisions row (marking that row `DARK`), and
   makes one fix attempt on a red CI run that belongs to the step. Each choice goes
-  into a decision log under `unattended_log` before it is acted on: the question,
-  the options and their trade-offs, the choice and why, a confidence, and what
-  reversing it would touch. The step's pull request lists them too;
+  into a decision log under `unattended_log` before it is acted on, under an id of its
+  own: the question, the options and their trade-offs, the choice and why, a
+  confidence, and what reversing it would touch. The step's pull request lists them
+  too;
 - **parks** a step it may not decide (no recommendation; low confidence on a costly
   choice; a change to a `DECIDED` or `DARK` decision), and one that hits a hard stop
   (four failed rounds, a verifier the hook refuses, red CI after the fix attempt, CI
@@ -370,21 +381,74 @@ loop:
   that it cannot [pick up](#picking-up-a-step), a `step_ready` that fails in another way
   than exit 1.
 
+When the end time passes in the middle of a step, that step keeps these rules until it is
+merged or parked, and then the run ends.
+
 Every rail holds in dark mode: no push to the protected branch, no force-push, no
 merge on red, nothing published, the read-only verifier and its fingerprint. Merges
 still go only to the integration branch, so promoting it is where dark choices get
 looked at before they reach the protected branch.
 
 `/step-loop:dark off` ends dark mode and reviews the night: what merged, what parked
-and why, then each decision one at a time, costliest to reverse first. Kept
-decisions become `DECIDED`; changed ones become new steps. Both go to a
-`dark-review-<date>` pull request, which is pushed and merged only on the
-operator's word.
+and why, then each decision that has no review yet, one at a time, costliest to reverse
+first. Kept decisions become `DECIDED`; changed ones become new steps. Both go to a
+`dark-review-<date>` pull request, with what you settled by message and nobody has carried
+out yet; it is pushed and merged only on the operator's word.
 
-Only the operator can start `/step-loop:dark`; the agents may not touch the marker,
-and the orchestrator checks it after every worker. A permission prompt still waits
-for someone to answer it, so the session's permissions must already allow what the
-loop runs.
+Only the operator can start `/step-loop:dark`, and the agents may not touch the marker,
+with one exception: where `dark_from_stops_to` is `true`, a script writes and removes it
+for a message from `stops_to`. The orchestrator checks the marker after every worker. A
+permission prompt still waits for someone to answer it, so the session's permissions must
+already allow what the loop runs.
+
+### By message
+
+With `dark_from_stops_to: true`, and `stops_to` and `stops_tool` set
+([Stops and answers by message](#stops-and-answers-by-message)), dark mode can be switched
+on, switched off and reviewed without the terminal. The key counts only as pushed to the
+integration branch on `origin`, as [`agent_start`](#starting-without-a-person) does, and
+so does the `stops_to` address that the script compares the sender with.
+
+**What to write.** For example `dark on until 07:00 Europe/Stockholm, at most 3 steps`, or
+`dark off`. A time of day needs a time zone: a name such as `Europe/Stockholm`, `UTC`, or
+an offset such as `+01:00`. Short names such as `CEST` may not be known. A full time reads
+`2026-02-01T07:00+01:00`. A message from any other address changes nothing and gets no
+reply.
+
+**The reply.** Every request gets one: that dark mode is on, with its end and limits, or
+off, with the review, or why nothing changed. If the session cannot tell what you ask, or a
+time has no zone, it says what is missing and asks for the whole request again. A reply
+that the send tool does not confirm is reported at the terminal and tried again when the
+session next looks.
+
+**The limits.** Without an end, dark mode ends twelve hours after it is switched on, and a
+request that is known to have been sent twelve hours ago or more is refused. A time of day
+is the next one; a full time is at most 24 hours ahead; one that has passed is refused.
+While dark mode is on, a new "on" is refused: send "off" first. It is refused too while
+there is a marker that cannot be read; an expired marker is replaced. Each message works
+once, and a refused one has to be sent anew. A time of day counts from when the message was
+sent, if the tool that reads it tells that, and otherwise from when the request is carried
+out: a full time is the surest.
+
+**The review.** "Off" is answered with what merged and what parked, and every choice that
+has no review yet, each with its id, the question, the choice, the reason, the confidence
+and what undoing it touches. Answer `<id>: keep` or `<id>: change: <what instead>`, one or
+several in a message. No answer is no approval: the choice stays unreviewed, and while a
+Decisions row taken in dark mode is unreviewed, no new step starts with dark mode off. Your answer is kept in the
+decision log. A Decisions row is written into `PLAN.md` in the next step's commit, so until
+then it still says `DARK` there; a change to merged work is drafted as a new step and put
+to you as a stop, and committed only once you approve it. By message there is no
+`dark-review` pull request.
+
+"Off" takes effect at the loop's next decision point, as the typed command does. "On" does
+not start a run; for that, see [Starting without a person](#starting-without-a-person).
+Where permission prompts are on, allow `Skill(step-loop:agent-dark)` and the plugin's
+`scripts/dark.py`, which the loop also runs outside that skill.
+
+Its limit: the script believes the sender and the message ids that the session gives it. It
+stops a mistake, not an agent that has a shell and is set on getting round it. With
+`read: []` the sender is only the name a turn shows
+(see [Who an answer is from](#stops-and-answers-by-message)).
 
 ## Starting without a person
 
@@ -468,12 +532,15 @@ answer names the id. It can choose an option, give more rounds to a step at the 
 or park the step, which leaves its branch and pull request as they are while the loop goes
 on with the next step that is ready. An answer that is unclear, comes from another address
 or names no open stop settles nothing. In dark mode a stop is sent as well, but the loop
-does not wait for it.
+does not wait for it. A message that switches dark mode, or answers a choice made in it,
+goes by [its own rules](#by-message).
 
 **Bringing a parked step back.** While its latest stop is unanswered, as after dark mode
 parked it, any answer to that stop that lets the step go on brings it back: the option you
-choose, or, for a stop at the round cap, more rounds. Dark mode has to be off (you type
-`/step-loop:dark off`); until then the step stays parked, and more rounds are refused. An
+choose, or, for a stop at the round cap, more rounds. Dark mode has to be over: until then
+the step stays parked. Once its end time has passed, an ordinary answer brings the step
+back; more rounds are refused while the marker is there, expired or not, so switch dark
+mode off first, typed or [by message](#by-message). An
 answer that parks a step settles the stop, so nothing more can be said about it by
 message: tell the loop at the terminal to go on with its branch, or set its row back to
 `todo` on the integration branch. The next run that comes to the step finds the branch,
@@ -508,7 +575,7 @@ it does not test yours.
 
 The operator ran it on Claude Code 2.1.358, once on `claude-fable-5-2` and once on
 `claude-opus-5-6`: all 19 cases passed each time. Those runs read `MESSAGES.md` before the
-sections on the loop's own sending were added, so **it is to be run again before 0.5.0 is
+sections on the loop's own sending and on dark mode by message were added, so **it is to be run again before 0.5.0 is
 released,** with the model that will run the loop and more than once.
 
 ## Upgrading and versions
@@ -614,6 +681,15 @@ stand-in for the model service:
   the call is refused;
 - with `disableSkillShellExecution` the skill loads without the check.
 
+The skill `step-loop:agent-dark`, tried on Claude Code 2.1.358 (Linux) with a local
+stand-in for the model service, in a throwaway repository:
+
+- the Skill tool refuses `step-loop:dark`, and loads `step-loop:agent-dark`;
+- with permission prompts off nothing has to be allowed. In the modes `default` and
+  `dontAsk`, with the rule `Skill(step-loop:agent-dark)`, the skill loads, `scripts/dark.py`
+  and `scripts/progress.py resume` run, and the files under `skills/dark/` and
+  `skills/step/` can be read; in `default` without the rule the call is refused.
+
 The trial of answers by message (`tests/acceptance.sh answer`) has passed against a fake
 model and, run by the operator, against two real ones, on Claude Code 2.1.358 (Linux). The
 rules it read have been added to since, so it is to be run again.
@@ -622,7 +698,9 @@ Not checked: how the agents follow 0.4.0's new instructions in a live run, and G
 refusing a merge because the head moved. How a session picks up a step has not been tried
 live either, nor how the loop sends a stop, waits and takes an answer, or takes up a parked
 step, and no real messaging tool has been tried. No run that an agent started has been
-tried live, nor how the loop follows `step_ready`.
+tried live, nor how the loop follows `step_ready`. No dark night by message has been tried
+live: how a session follows the new text, and whether a real messaging tool gives the time
+a message was sent.
 
 ## Tests
 
@@ -643,6 +721,9 @@ tried live, nor how the loop follows `step_ready`.
 - `bash tests/start.sh`: `scripts/start.py`, which checks that a run may be started by the
   agent and asks `step_ready`, on throwaway repositories with a local `origin`. The check's
   command is read from the skill. No model calls.
+- `bash tests/dark.sh`: `scripts/dark.py`, which switches dark mode for a message, on
+  throwaway repositories with a local `origin`. The commands for `on` and `off` are read
+  from the skill. No model calls.
 - `bash tests/round-cap.sh`: `scripts/round-cap.sh`, run through the hook's command,
   on a throwaway repository with hand-written hook input, and its approvals by message with
   `scripts/progress.py`. No model calls.

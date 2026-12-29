@@ -114,6 +114,8 @@ new; published "$(front $'other:\n  agent_start: true')"; denied "T3 only under 
 new; published $'integration_branch: build\nagent_start: true'; denied "T3 no front matter" "no front matter"
 new; published $'heading\nintegration_branch: build\nagent_start: true\n---'
 denied "T3 a first line that is not ---, with one further down" "no front matter"
+new; published $'---\nintegration_branch: build\nagent_start: true'
+denied "T3 a front matter that never closes" "no front matter"
 
 # ---- T4: not committed there ----
 new; published "$(front '')"; front 'agent_start: true' > STEP-LOOP.md
@@ -167,7 +169,7 @@ ready() { python3 "$script" ready "${1-09}" > "$T/out" 2> "$T/err" < /dev/null; 
 short() { python3 "$T/short/scripts/start.py" ready 09 > "$T/out" 2> "$T/err" < /dev/null; status=$?
           read_reply; }
 read_reply() { out="$(cat "$T/out")"; err="$(cat "$T/err")"; first="$(head -n 1 "$T/out")"
-               why="$(sed -n 2p "$T/out")"; firsts="$(grep -c '^ready$\|^held$\|^stop$' "$T/out")"; }
+               why="$(sed -n 2p "$T/out")"; firsts="$(grep -cE '^(ready|held|stop)$' "$T/out")"; }
 # cmd <the line's value>: a repository on a step's branch, whose step_ready is that.
 cmd() { new; front "step_ready: $1" > STEP-LOOP.md; }
 # is <label> <first> <exit> [why]
