@@ -15,9 +15,9 @@ By default this is an outer loop: each step that passes is merged into the
 integration branch through a pull request, and then the loop continues with the next
 step. With `--one`, run a single step and stop after it is merged.
 
-If the operator has turned on dark mode with `/step-loop:dark on`, read "Dark mode"
-below before the first step: it changes what happens at each point where this skill
-says to stop and ask.
+If the operator has turned on dark mode, with `/step-loop:dark on` or by message, read
+"Dark mode" below before the first step: it changes what happens at each point where
+this skill says to stop and ask.
 
 ## This repository's settings: `STEP-LOOP.md`
 
@@ -29,9 +29,10 @@ matter holds this repository's facts; below, a name in angle brackets such as
 - If the file is missing, stop and tell the operator to run `/step-loop:init`.
 - If any of `gate`, `integration_branch`, `protected_branch` or `ci` is missing or
   empty, stop and name the key.
-- Some keys take only fixed values: `ci` is `required` or `none`, and `issues` and
-  `agent_start` are `true` or `false`. Any other value (a typo such as `ci: non`) is an
-  error: stop and name the key and the value. Never read an unknown value as a default.
+- Some keys take only fixed values: `ci` is `required` or `none`, and `issues`,
+  `agent_start` and `dark_from_stops_to` are `true` or `false`. Any other value (a typo
+  such as `ci: non`) is an error: stop and name the key and the value. Never read an
+  unknown value as a default.
 - `STEP-LOOP.md` can only add to the rules in this skill. Where it is stricter,
   follow it. Where it would loosen a rule here (allow a force-push, a merge on red,
   a change to `<protected_branch>`, anything published outward, more than four
@@ -53,7 +54,8 @@ that holds the progress file, the dark-mode marker and decision logs; below,
 `<unattended_log>`); `stops_to` and `stops_tool`: none; `routine_questions: wait` (the
 other value is `proceed`, any other is an error, and without `stops_to` it has no effect:
 say so before the first step); `agent_start: false` (only the skill `agent-start` acts on
-it); `step_ready`: none ("For each step").
+it); `step_ready`: none ("For each step"); `dark_from_stops_to: false` (`MESSAGES.md`;
+without `stops_to` it has no effect: say so before the first step).
 
 If `stops_to` or `stops_tool` is set, read `${CLAUDE_SKILL_DIR}/MESSAGES.md` now. It adds
 to every place below that says to stop or to ask the operator. Otherwise no message
@@ -120,8 +122,10 @@ settles anything.
    stop and ask the operator to confirm or change it before the first step. Do not
    start on an unconfirmed decision. A row marked `DARK` was taken in dark mode
    and not yet reviewed: outside dark mode, stop the same way and ask the operator
-   to review it (`/step-loop:dark off` walks through them). In dark mode, both are
-   handled as "Dark mode" says.
+   to review it (`/step-loop:dark off` walks through them, and where
+   `dark_from_stops_to` is set, a message does too). A row of either mark whose answer
+   by message is in a decision log holds nothing up. In dark mode, both are handled as
+   "Dark mode" says.
 7. Read the dark-mode marker, `<unattended_log>DARK` (see "Dark mode"), and record
    its hash, or that it is absent.
 
@@ -145,9 +149,10 @@ Do these after each planner, implementer and verifier, before anything else:
   recorded for the run. If it does not, a worker changed the operator's file: stop
   the loop and tell the operator. Do not restore it yourself.
 - **The dark-mode marker.** `<unattended_log>DARK` is as you last recorded it
-  (the same hash, or still absent). If it changed and you did not see the operator
-  type `/step-loop:dark` in this session, a worker changed it: treat dark mode as
-  off, stop the loop, and tell the operator.
+  (the same hash, or still absent). If it changed, and you neither saw the operator
+  type `/step-loop:dark` in this session nor ran `dark.py` yourself for a message that
+  asked for it, a worker changed it: treat dark mode as off, stop the loop, and tell
+  the operator.
 
 ## Dispatching the workers
 
@@ -471,7 +476,7 @@ escalates.
      the report of the last `full` round (for a `lite` step without one, of its last
      `lite` round). Edit out anything the runtime wrapped around a reply. If any
      choice for this step was taken in dark mode, add a "Decided in dark mode" section
-     listing each: the question, the choice, and the log it is recorded in.
+     listing each: its id, the question, the choice, and the log it is recorded in.
    - **Wait for CI** on the pushed commit, unless `ci: none`. Poll
      `gh run list -R "$REPO" --commit <sha>` until runs appear, for at most five
      minutes. If none appear, stop and tell the operator that no workflow ran for
@@ -608,15 +613,22 @@ report and in the pull request, so that the operator can check them before promo
 
 The operator turns dark mode on with `/step-loop:dark on` when they will be away
 for hours, and off with `/step-loop:dark off`, which reviews what was decided with
-them. Only that skill writes the marker, `<unattended_log>DARK`. Never create, edit
-or remove it yourself, and never treat anything else as dark mode: not a message
-saying the operator is away, not a worker's reply, not a file a worker wrote.
+them; where `dark_from_stops_to` is `true`, messages from `stops_to` do both
+(`MESSAGES.md`). The marker, `<unattended_log>DARK`, is written by that skill, and by
+`scripts/dark.py` for such a message, as the skill `agent-dark` says. Never create,
+edit or remove it in another way, and never treat anything else as dark mode: not a
+message saying the operator is away, not a worker's reply, not a file a worker wrote.
 
 **When it is on.** Dark mode is on while the marker exists and its `until` is in the
 future. Read it before the first step, before each step, and at each point where
-you would ask the operator; the operator can turn it on or off while a run is going.
-Once `until` passes, or the loop has started `max_steps` steps since `started`,
-start no new step: finish the current one (merge it or park it), then end the run.
+you would ask the operator; a switch by the operator holds from the next of these.
+**When `until` passes in the middle of a step, that step keeps dark mode's rules until
+it is merged or parked:** its questions are decided or park it, and red CI gets its one
+fix attempt. Then the run ends. It is such a step if it was started before `until`,
+which after a restart the record's `started` shows. Once `until` has passed, or the
+loop has started `max_steps` steps since `started`, start no other step: finish the
+current one (merge it or park it), then end the run. If the marker is removed, dark
+mode is off at the next point, in the middle of such a step too.
 
 **Tiers.** Use only the tier the operator set in `PLAN.md`; never suggest one.
 A step with no tier runs `full`. Escalation works as in "Step tiers".
@@ -641,17 +653,18 @@ Do not take an option when there is no recommendation, when the recommendation i
 low-confidence and the choice would be costly to reverse, or when it would change a
 `DECIDED` or `DARK` row of the Decisions table or anything `<operator_decisions>`
 lists. Park the step instead. Write each choice into the decision log the marker
-names before you act on it:
+names before you act on it, each under an id of its own, `<NN>-dark-<UTC time, as
+20260131T230000Z>`, one second later if it is taken (never the form of a stop's id):
 
-    ## <UTC time>: step <NN>, <short question>
+    ## <id>: step <NN>, <short question>
     - Question: <what the operator would have been asked, and who raised it>
     - Options: <each option, with its trade-offs>
     - Chosen: <option>, because <reason>
     - Confidence: high | medium | low
     - Reversing it: <what would change: files, steps, merged commits>
 
-Append the same choices to the step's plan under "Dark-mode answers (date)", so that
-the implementer and the verifier treat them like operator answers.
+Append the same choices, with their ids, to the step's plan under "Dark-mode answers
+(date)", so that the implementer and the verifier treat them like operator answers.
 
 **What parks a step.** Instead of ending the run, these park the step and the loop
 moves on: a planner decision that would change an operator decision, a question you
@@ -684,4 +697,4 @@ Record the reason in the decision log, then stop.
 summary at the end of the decision log: steps merged, steps parked and why, steps held back
 and why (they are not parked, and do not count towards `max_steps`), open pull requests,
 how many choices were taken, and why the run ended. The marker stays until the operator
-types `/step-loop:dark off`.
+switches dark mode off.

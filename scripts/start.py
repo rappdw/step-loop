@@ -114,10 +114,15 @@ def run(argv, env=None, sweep=True):
     return status, bytes(kept), seen[0] > BYTES
 
 
-# ---- allowed ----
+# ---- the operator's leave ----
 
-def allowed():
-    os.environ["GIT_OPTIONAL_LOCKS"] = "0"  # reading must not write the index
+def leave(key):
+    """(where, text) of STEP-LOOP.md on origin's integration branch, where `key` is true there.
+
+    Raises Refused with the reason otherwise. Changes to the top of the repository.
+    """
+    # No optional locks; git may still refresh the index's stat cache.
+    os.environ["GIT_OPTIONAL_LOCKS"] = "0"
     os.chdir(line("rev-parse", "--show-toplevel"))
     code, committed = git("show", "HEAD:" + SETTINGS, ok=(0, 128))
     if code:
@@ -145,13 +150,18 @@ def allowed():
     there = setting(published, "integration_branch")
     if there is None or there[0] != branch:
         raise Refused(f"{where} does not name {show(branch)} as its integration_branch")
-    leave = setting(published, "agent_start")
-    if leave is None:
-        raise Refused(f"agent_start is missing in {where}")
-    value, quoted = leave
+    given = setting(published, key)
+    if given is None:
+        raise Refused(f"{key} is missing in {where}")
+    value, quoted = given
     if quoted or value != "true":
         found = "empty" if not value else show(value) + (", in quotes" if quoted else "")
-        raise Refused(f"agent_start in {where} is {found}, not true")
+        raise Refused(f"{key} in {where} is {found}, not true")
+    return where, published
+
+
+def allowed():
+    where, _ = leave("agent_start")
     print(f"allowed: agent_start is true in {where}")
 
 
