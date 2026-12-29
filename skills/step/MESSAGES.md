@@ -124,13 +124,18 @@ not asked again.
       bash "${CLAUDE_PLUGIN_ROOT}/scripts/round-cap.sh" approve <n> "$words" --stop <id> --message <id> --turn <id>
 
   The words are never put between quotes on a command line, where a backtick or `$(...)` in
-  them would run. Choose a delimiter that is not a line of the words. It settles the stop. If it refuses, the answer has no effect: tell the operator why. While
-  the dark-mode marker exists it always refuses.
+  them would run. Choose a delimiter that is not a line of the words. It settles the stop.
+  If it refuses, the answer has no effect: tell the operator why. While the dark-mode marker
+  exists it always refuses.
 - **A Decisions row** that it confirms or changes: write the row on the branch of the step in
   progress, or of the next step before `start`, with `DECIDED <date>`. It goes in that
   step's commit. With a step in progress, run `at <its stage>` after it, or a restart finds
   `PLAN.md` at odds with the record. With a step that is committed already (place `pr`),
-  leave the row for the next step's branch: a change on this one would give `ask`.
+  leave the row for the next step's branch: a change on this one would give `ask`. Until
+  the row is written the answer is in the record alone, so when that step is merged, `park`
+  the record wherever the skill says `clear`. After a restart, a kept answer whose row
+  `PLAN.md` does not show yet is still to be written. If no step follows, say at the end of
+  the run that the row is still to be written.
 - **To park the step:** `answer`, and nothing in the plan. The branch and its pull request
   stay as they are: nothing is pushed, closed or merged. Only if there is uncommitted work,
   commit it on the branch (`step <NN>: parked: <reason>`). Then go on as "What parks a step"
@@ -142,7 +147,9 @@ not asked again.
   counts as `todo` again, although its row says `parked`: it is chosen in the table's order,
   after the step in progress. "For each step" says how to take it up.
 - A message from `stops_to` whose own words name an open stop, but which is unclear or asks
-  for what is ruled out: one reply that says what is missing. Reply to nothing else.
+  for what is ruled out: one reply that says what is missing. Reply to nothing else. A
+  message that asks for a run is no answer and settles nothing; whether the session's agent
+  may start one is for the skill `agent-start` to say.
 
 ## Routine questions
 

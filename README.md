@@ -12,7 +12,8 @@ The loop merges pull requests, so it is opt-in: install it in a repository on
 purpose, and run `/step-loop:init` there before the first `/step-loop:step`.
 
 > The commands are `/step-loop:init`, `/step-loop:step` and `/step-loop:dark`, with a **colon**.
-> `/step-loop/init` does nothing, and Claude cannot start these skills for you.
+> `/step-loop/init` does nothing, and Claude cannot start these skills for you. With
+> `agent_start` set, it can start a run [through a fourth skill](#starting-without-a-person).
 
 ## Install
 
@@ -32,7 +33,9 @@ Then, in the repository:
 /step-loop:dark off             # back: review what was decided, one at a time
 ```
 
-All three skills run only when you type them; Claude does not start them on its own.
+Those three skills run only when you type them; Claude does not start them on its own. A
+fourth, `step-loop:agent-start`, is for Claude alone and works only with `agent_start: true`:
+see [Starting without a person](#starting-without-a-person).
 
 ## What is in it
 
@@ -41,6 +44,7 @@ All three skills run only when you type them; Claude does not start them on its 
 | Skill | `/step-loop:step` | The orchestrator. Dispatches the three agents, fingerprints the tree around the verifier, sweeps leftover processes, commits, opens the pull request, waits for CI, merges. With `stops_to` set, sends each stop by message too. Never plans, implements or verifies itself. |
 | Skill | `/step-loop:dark` | `on`, `off` or `status`. Dark mode, for when the operator is away; `off` reviews what was decided. |
 | Skill | `/step-loop:init` | Inspects the repository, asks what it cannot work out, writes `STEP-LOOP.md`, and a `PLAN.md` skeleton, `COUNT.jsonl` and `steps/` if missing. |
+| Skill | `step-loop:agent-start` | How the session's own agent starts a run, or goes on with a step in progress, where `agent_start: true`. It runs the loop of `/step-loop:step` from the same text. Nobody types it. |
 | Agent | `step-loop:planner` | Writes `steps/NN-<slug>.md`. Changes nothing else. |
 | Agent | `step-loop:implementer` | Builds the plan, runs the gate to green. Does not commit. |
 | Agent | `step-loop:verifier` | Judges the working tree against the plan and the criteria. No file-editing tools. |
@@ -49,6 +53,7 @@ All three skills run only when you type them; Claude does not start them on its 
 | Script | `scripts/round-cap.sh` | What that hook runs; also records the operator's approval of more rounds, typed or by message. |
 | Script | `scripts/count.py` | Checks and adds up `COUNT.jsonl`, and reads the workers' token use from their transcripts. |
 | Script | `scripts/progress.py` | Keeps the record of the step in progress and the open stops, and says where a restarted session goes on ([Picking up a step](#picking-up-a-step)). |
+| Script | `scripts/start.py` | Checks that `agent_start` allows a start, and asks `step_ready` whether a step can start. |
 
 ## Per-repository settings: `STEP-LOOP.md`
 
@@ -78,6 +83,8 @@ of them writes it.
 | `stops_to` | The address that stops go to and that answers come from (default: none; see [Stops and answers by message](#stops-and-answers-by-message)). |
 | `stops_tool` | The tools that send a message (`send`), tell what became of it (`outcome`) and give an answer's sender and text (`read`). |
 | `routine_questions` | `wait` (default) or `proceed`: with `stops_to` set, the loop takes the recommended option on a routine question and says so. |
+| `agent_start` | `true` if the session's own agent may start a run (default `false`; see [Starting without a person](#starting-without-a-person)). |
+| `step_ready` | A command that may hold back the step the loop is about to start (default: none). |
 
 The prose sections, **Sandbox rules**, **Platform caveats** and **Notes**, carry the
 rest: commands never to run on this machine, what it cannot prove (carried as
@@ -104,12 +111,12 @@ to the loop, never loosen it.
 - No step starts while a row of `PLAN.md`'s Decisions table says `ASSUMED` (or,
   outside dark mode, `DARK`).
 - It stops and asks on: a choice that is the operator's, four failed verify rounds, a
-  verifier the round cap's hook refuses, a red or missing CI run, a merge refused
-  because the branch's head moved, a host action, a model's refusal, a step this
-  machine cannot verify, a change a worker made to `STEP-LOOP.md` or the dark-mode
-  marker, a step in progress that it cannot pick up
-  ([Picking up a step](#picking-up-a-step)), and anything else that makes the next step
-  untrustworthy. It asks at the terminal, and with `stops_to` set
+  verifier the round cap's hook refuses, a red or missing CI run, a merge refused because
+  the branch's head moved, a host action, a model's refusal, a step this machine cannot
+  verify, a change a worker made to `STEP-LOOP.md` or the dark-mode marker, a step in
+  progress that it cannot pick up ([Picking up a step](#picking-up-a-step)), a
+  `step_ready` that fails in another way than exit 1, and anything else that makes the
+  next step untrustworthy. It asks at the terminal, and with `stops_to` set
   [by message too](#stops-and-answers-by-message).
 - Never force-push, never amend a pushed commit, never merge on non-green checks,
   never touch the protected branch, publish nothing outward. The loop sends no message to
@@ -268,11 +275,11 @@ can see whether lighter tiers let anything through.
 
 ## Picking up a step
 
-A session can end in the middle of a step. When you type `/step-loop:step` again, the loop
-goes on with that step. While it runs, it keeps a small record in
-`<unattended_log>progress.json` (the step, its branch and tier, each verify round with its
-findings, the stops), and `scripts/progress.py resume` compares it with git and names one
-place:
+A session can end in the middle of a step. When you type `/step-loop:step` again, or the
+session's agent [starts a run](#starting-without-a-person), the loop goes on with that
+step. While it runs, it keeps a small record in `<unattended_log>progress.json` (the step,
+its branch and tier, each verify round with its findings, the stops), and
+`scripts/progress.py resume` compares it with git and names one place:
 
 - `plan`: nothing to build from yet; plan again;
 - `build`: build from the plan, or fix the last round's findings;
@@ -330,8 +337,10 @@ python3 <step-loop>/scripts/count.py report [file]
 
 `count.py`, the `SubagentStop` hook and `progress.py` need `python3`. Without it the loop
 still runs, the lines are not checked, tokens are `null` and no progress is recorded. The
-round cap needs it only to record an approval that came by message. A session that allows
-only listed commands has to allow `scripts/progress.py` as well as `count.py`.
+round cap needs it only to record an approval that came by message. `scripts/start.py` needs
+it too: without it a run cannot be started by the agent, and with `step_ready` set the loop
+stops. A session that allows only listed commands has to allow `scripts/progress.py` as well
+as `count.py`, and `start.py` where `step_ready` is set.
 
 ## Dark mode
 
@@ -351,12 +360,15 @@ loop:
   that never starts, a merge refused because the head moved, a host action, a
   refusal, a step this machine cannot verify, a branch of the step that is there
   already and not merged, which is left as it is). It sets the step to `parked`, leaves
-  its work on its branch, and moves on to the next step that does not depend on it;
+  its work on its branch, and moves on to the next step that does not depend on it. A step
+  that [`step_ready`](#starting-without-a-person) holds back is not parked, and does not
+  count towards `--max-steps`;
 - **ends the run** on anything that makes the next step untrustworthy: a change to
   `STEP-LOOP.md` or the marker by a worker, a red gate on the integration branch, an
   `unknown` fingerprint, failing `gh` authentication, a pull that is not a
   fast-forward, a tree it cannot clean, scratch space it cannot free, a step in progress
-  that it cannot [pick up](#picking-up-a-step).
+  that it cannot [pick up](#picking-up-a-step), a `step_ready` that fails in another way
+  than exit 1.
 
 Every rail holds in dark mode: no push to the protected branch, no force-push, no
 merge on red, nothing published, the read-only verifier and its fingerprint. Merges
@@ -373,6 +385,55 @@ Only the operator can start `/step-loop:dark`; the agents may not touch the mark
 and the orchestrator checks it after every worker. A permission prompt still waits
 for someone to answer it, so the session's permissions must already allow what the
 loop runs.
+
+## Starting without a person
+
+With `agent_start: true` in `STEP-LOOP.md`, the session's own agent can call the skill
+`step-loop:agent-start`, with a step number and `--one` if wanted. It runs the loop of
+`/step-loop:step` from the same text, and goes on with a step in progress in the same way.
+Without the key the check in the skill fails, and Claude Code does not load the skill.
+
+- The key counts only as pushed to the integration branch on `origin`: the check fetches
+  that branch. A start is refused too while `STEP-LOOP.md` is not committed or has changes
+  that are not committed, when the fetch fails, when the file on `origin` names another
+  `integration_branch`, and for any value but the plain word `true` (`"true"` is not it).
+  To take the leave back, commit that to the integration branch and push it. A run that is
+  going does not ask again.
+- A start is only a start: it answers no stop, confirms no Decisions row, adds no verify
+  rounds and does not switch dark mode. Without `stops_to`, stops still wait at the
+  terminal.
+- Who may ask the agent for a run is for your session's own instructions to say. A message
+  from `stops_to` has no right of its own to start one.
+- Where permission prompts are on, allow `Skill(step-loop:agent-start)`.
+- Its limit: the integration branch is the one that the checked-out `STEP-LOOP.md` names,
+  as everywhere in the loop. The check keeps an agent from starting by mistake. It does not
+  stop one that has a shell and is set on getting round it. With the setting
+  `disableSkillShellExecution`, Claude Code loads the skill without running the check, and
+  only the skill's text then tells the agent to run it.
+
+### Steps that are not ready
+
+A step may wait for something outside the repository. With `step_ready` set, the loop asks
+that command before it starts a step, with the step's number in place of every `<NN>`:
+
+```yaml
+step_ready: "scripts/ready.sh <NN>"
+```
+
+- Exit 0: the step starts.
+- Exit 1: the step is held back. Its row stays as it is, and the loop tries the next
+  eligible step. A step you named is asked about too, and if it is held back the run ends.
+- Anything else stops the loop: another exit status, a signal, a command that is missing,
+  one that has not ended after 60 seconds, or a `step_ready` that cannot be read.
+
+The command's output, the last 20 lines of it at most, is shown as the reason. It runs with
+`bash -c` at the repository's root, with nothing on its input, and must not change the
+checkout. When it ends or the time is up, the processes it started are killed (one that has
+moved to a session or process group of its own is not reached). A script that dies with
+exit 1, as an uncaught Python error does, reads as "not ready". The loop asks when it
+chooses a step and does not poll, so somebody has to start the next run. It does not ask
+about a step in progress. If every eligible step is held back, the run ends and names each
+with its reason. That is no stop, so no message is sent.
 
 ## Stops and answers by message
 
@@ -541,6 +602,18 @@ tests passed on Linux and macOS (the `gate` and `macos` workflows).
 Earlier versions of `/step-loop:init` and `/step-loop:step` have run in real
 repositories, and 0.4.0 was itself built with 0.3.1.
 
+The skill `step-loop:agent-start`, tried on Claude Code 2.1.358 (Linux) with a local
+stand-in for the model service:
+
+- without `agent_start` the Skill call fails with the reason and none of the skill's text is
+  loaded; with it the text is loaded, with the `allowed:` line;
+- the Skill tool refuses `step`, `dark` and `init`;
+- with permission prompts off nothing has to be allowed. In the modes `default` and
+  `dontAsk`, the rule `Skill(step-loop:agent-start)` lets the skill load, and the check's
+  command and reading `skills/step/SKILL.md` then work too; in `default` without the rule
+  the call is refused;
+- with `disableSkillShellExecution` the skill loads without the check.
+
 The trial of answers by message (`tests/acceptance.sh answer`) has passed against a fake
 model and, run by the operator, against two real ones, on Claude Code 2.1.358 (Linux). The
 rules it read have been added to since, so it is to be run again.
@@ -548,7 +621,8 @@ rules it read have been added to since, so it is to be run again.
 Not checked: how the agents follow 0.4.0's new instructions in a live run, and GitHub
 refusing a merge because the head moved. How a session picks up a step has not been tried
 live either, nor how the loop sends a stop, waits and takes an answer, or takes up a parked
-step, and no real messaging tool has been tried.
+step, and no real messaging tool has been tried. No run that an agent started has been
+tried live, nor how the loop follows `step_ready`.
 
 ## Tests
 
@@ -566,6 +640,9 @@ step, and no real messaging tool has been tried.
 - `bash tests/progress.sh`: `scripts/progress.py`, which records the step in progress and
   says where to go on, and keeps the stops, on throwaway repositories, with
   `scripts/round-cap.sh` beside it. No model calls.
+- `bash tests/start.sh`: `scripts/start.py`, which checks that a run may be started by the
+  agent and asks `step_ready`, on throwaway repositories with a local `origin`. The check's
+  command is read from the skill. No model calls.
 - `bash tests/round-cap.sh`: `scripts/round-cap.sh`, run through the hook's command,
   on a throwaway repository with hand-written hook input, and its approvals by message with
   `scripts/progress.py`. No model calls.
