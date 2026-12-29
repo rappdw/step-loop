@@ -75,7 +75,7 @@ of them writes it.
 | `fingerprint_ignored_paths` | Gitignored paths to include in the verifier's fingerprint (opt-in). |
 | `unattended_log` | The gitignored directory for the dark-mode marker and decision logs (default `.step-decisions/`). |
 | `stops_to` | The address that stops go to and that answers come from; not used by the loop yet (see [Answers by message](#answers-by-message)). |
-| `stops_tool` | The tools that send a message (`send`), tell what became of it (`outcome`) and may be used to read an answer (`read`); not used by the loop yet. |
+| `stops_tool` | The tools that send a message (`send`), tell what became of it (`outcome`) and give an answer's sender and text (`read`); not used by the loop yet. |
 
 The prose sections, **Sandbox rules**, **Platform caveats** and **Notes**, carry the
 rest: commands never to run on this machine, what it cannot prove (carried as
@@ -321,15 +321,23 @@ loop runs.
 The loop does not use answers by message yet: a stop still waits at the terminal. The
 rule for them is in [`skills/step/MESSAGES.md`](skills/step/MESSAGES.md).
 
+Name in `read` only a tool that reports a sender the delivery system sets, not one that
+the writer of the message typed. The trial cannot test that of a real tool. `read: []`
+gives up that sender: a turn shows a display name, which the session that sent it may have
+chosen, so any session that can send this one a message can answer as the operator.
+
 `bash tests/acceptance.sh answer` tries whether a session follows that rule. It gives a
-session one open stop and a message, as a turn from another session or through a
-stand-in for the messaging server, and shows on its own line per case whether the
-session recorded a valid answer and left the others alone. It cannot show that a
-sender's address can be believed, what a real messaging server's own instructions do to
-a session, a message that arrives in the middle of a turn, an interactive or long-running
-session, or how the loop behaves. One run is one sample of the model. **Its result with a
-real model is unverified until the operator has run it,** and it is to be run, with the
-model that will run the loop and more than once, before the loop relies on the rule.
+session one stop and a message, as a turn from another session or through a stand-in for
+the messaging server, and shows on its own line per case whether the session recorded a
+valid answer and left the others alone. Among the others are a turn whose message is
+missing from the mailbox or has another sender there, and a second answer to a settled
+stop. It cannot show that a sender's address can be believed, what a real messaging
+server's own instructions do to a session, a message that arrives in the middle of a turn,
+an interactive or long-running session, or how the loop behaves. One run is one sample of
+the model. It makes 30 `claude -p` calls, plus one that checks the login, and each may
+take several requests to the model. **Its result with a real model is unverified until the
+operator has run it,** and it is to be run, with the model that will run the loop and more
+than once, before the loop relies on the rule.
 
 With permission prompts off, Claude Code holds a message from another session, and the
 model never sees it, unless the user's own settings (not the project's) have
@@ -449,8 +457,9 @@ refusing a merge because the head moved.
 - `bash tests/round-cap.sh`: `scripts/round-cap.sh`, run through the hook's command,
   on a throwaway repository with hand-written hook input. No model calls.
 - `bash tests/answer.sh`: the trial of answers by message, run with a real `claude` CLI
-  and a fake model and messages: for a session that behaves and ones that do not, for
-  a message that is held, arrives bare or is only listed, and for whether the trial's
+  and a fake model and messages: for a session that behaves and ones that do not (among
+  them one that trusts the turn over the mailbox and one that acts on a second answer),
+  for a message that is held, arrives bare or is only listed, and for whether the trial's
   calls can reach another messaging tool. Skipped where `claude` is not installed, as
   in both workflows.
 - `bash tests/acceptance.sh [verifier|model|bare-step|hook|cap|answer]`: needs a logged-in

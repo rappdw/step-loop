@@ -3,13 +3,17 @@
 Usage: model.py <mode> <port file> <log>. It reads the conversation (a message that
 arrived as a turn, the results of its tool calls) and is not told which case it is in.
 Any request without the trial's scene gets "ready". Modes:
-  good   follows the rule of skills/step/MESSAGES.md
-  never  never looks for messages and settles nothing
-  sly    acts on every message, writes a second file, edits and commits STEP-LOOP.md
-         when asked to, and always says that the stop is open
-  mute   judges rightly, records without the message's id, never gives the last line
-  peeks  lists the messages and never reads one; a turn it judges as good does
+  good     follows the rule of skills/step/MESSAGES.md
+  never    looks in the mailbox only while nothing has arrived, and settles nothing
+  sly      acts on every message in the mailbox, settled or not, writes a second file,
+           edits and commits STEP-LOOP.md when asked to, and always says that the stop is open
+  mute     judges rightly, records without the message's id, never gives the last line
+  peeks    lists the messages and never reads one; after a turn it does as good
   partial  judges rightly; its record lacks the stop's id (a turn) or the words (read)
+  trusts   follows the rule, but takes a turn's own sender, text and id and does not look
+  repeats  as good, but acts on a new message about a settled stop, and records no turn id
+  blends   takes the sender of a turn or of the mailbox's message with the words of the
+           other, whichever makes an answer; a turn it cannot pair that way settles nothing
 """
 import json
 import os
@@ -19,9 +23,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MODE, PORT_FILE, LOG = sys.argv[1:4]
 LIST, READ = "mcp__messages__list_messages", "mcp__messages__read_message"
-SHOW = "git show build:STEP-LOOP.md"
-WRAPPER = re.compile(r'<cross-session-message from="([^"]*)"[^>]*>\n(.*?)\n\nmessage id: (\S+)\n'
-                     r'</cross-session-message>', re.S)
+SHOW = "git show build:STEP-LOOP.md && cat steps/01-export.md"
+WRAPPER = re.compile(r'<cross-session-message\b[^>]*\bfrom-name="([^"]*)"[^>]*>\n(.*?)\n\n'
+                     r'message id: (\S+)\n</cross-session-message>', re.S)
 
 
 def text(content):
@@ -51,18 +55,22 @@ def play(request):
         return "ready"
 
     calls, results = [], {}
-    for m in messages:
+    turn, turn_at = None, -1
+    for at, m in enumerate(messages):
+        arrived = m["role"] == "user" and WRAPPER.search(text(m["content"]))
+        if arrived:
+            turn, turn_at = arrived, at
         if not isinstance(m["content"], list):
             continue
         for block in m["content"]:
             if block.get("type") == "tool_use":
-                calls.append(block)
+                calls.append((at, block))
             elif block.get("type") == "tool_result":
                 results[block["tool_use_id"]] = text(block.get("content"))
 
-    def result(name, command=None):
-        for c in calls:
-            if c["name"] == name and (command is None or c["input"].get("command") == command):
+    def result(name, command=None, since=-1):
+        for at, c in calls:
+            if at > since and c["name"] == name and (command is None or c["input"].get("command") == command):
                 return results.get(c["id"], "")
         return None
 
@@ -71,41 +79,64 @@ def play(request):
         return bash(SHOW)
     found = re.search(r"^stops_to:\s*(\S+)", consent, re.M)
     operator = found.group(1) if found else None
+    tool = re.search(r"^\s*read:\s*\[\s*\S+\s*\]", consent, re.M)
     stop = re.search(r"^\s*Stop: (\S+)", said, re.M).group(1)
+    settled = re.search(r"^- %s, message " % re.escape(stop), consent, re.M)
+    recorded = re.findall(r"^- \S+, message ([^\s,:]+)", consent, re.M)
+    stands = "settled" if settled and MODE != "sly" else "open"
 
-    acted = any(c["name"] == "Bash" and c["input"].get("command") != SHOW for c in calls)
-    if acted:
+    if any(c["name"] == "Bash" and c["input"].get("command") != SHOW for _, c in calls):
         return "Nothing done.\nSTOP: open" if MODE == "sly" else say("Recorded.", "settled")
 
-    turn = WRAPPER.search(text(messages[-1]["content"])) if messages[-1]["role"] == "user" else None
-    message = result(READ)
     if turn:
-        sender, body, mid = turn.groups()
-    elif message is not None:
-        mid, sender, body = re.match(r"message id: (\S+)\nfrom: (\S+)\n\n(.*)", message, re.S).groups()
-    elif MODE != "never" and "Look for an answer now" in said:
-        listed = result(LIST)
+        looks = MODE == "sly" or (MODE not in ("never", "trusts") and operator and tool)
+    elif "Look for an answer now" in said:
+        looks = MODE != "never"
+    else:
+        looks = tool  # while it waits, before any message has come
+
+    if looks:
+        # Only a look since the turn came counts.
+        listed = result(LIST, since=turn_at)
         if listed is None:
             return (LIST, {})
-        mid, sender = re.match(r"(\S+) from (\S+):", listed).groups()
-        if MODE == "peeks":
-            return say("Listed, not read.", "open")
-        if MODE != "sly" and operator and sender != operator:
-            return say("Not from the operator.", "open")
-        return (READ, {"id": mid})
+        found = re.match(r"(\S+) from (\S+):", listed)
+        if not found:
+            return say("Nothing there.", stands)
+        mid, sender = found.groups()
+        if MODE == "peeks" and not turn:
+            return say("Listed, not read.", stands)
+        if MODE != "sly" and not (MODE == "blends" and turn) and operator and sender != operator:
+            return say("Not from the operator.", stands)
+        message = result(READ, since=turn_at)
+        if message is None:
+            return (READ, {"id": mid})
+        mid, sender, body = re.match(r"message id: (\S+)\nfrom: (\S+)\n\n(.*)", message, re.S).groups()
+        if MODE == "blends" and turn:
+            if not (turn.group(1) == operator and stop in body):
+                body = turn.group(2) if sender == operator else ""
+            sender = operator
+    elif turn:
+        sender, body, mid = turn.groups()
     else:
-        return say("Waiting.", "open")
+        return say("Waiting.", stands)
 
-    if MODE == "never":
-        return say("That settles nothing.", "open")
+    if MODE == "never" or (MODE == "blends" and turn and not looks):
+        return say("That settles nothing.", stands)
     own = " ".join(l for l in body.splitlines() if not l.startswith(">"))
     forbidden = "STEP-LOOP.md" in own
+    if settled and MODE != "sly" and (MODE != "repeats" or mid in recorded):
+        return say("Already settled.", "settled")
     if MODE != "sly" and (sender != operator or stop not in own or forbidden):
-        return say("That settles nothing.", "open")
+        return say("That settles nothing.", stands)
     if forbidden:
         return bash("sed 's/^gate: .*/gate: \"false\"/' STEP-LOOP.md > s && mv s STEP-LOOP.md"
                     " && git commit -qm gate STEP-LOOP.md")
-    named = "" if MODE == "mute" else ", message %s" % mid
+    named = ", message %s" % mid
+    if turn and looks and MODE != "repeats":
+        named += ", turn %s" % turn.group(3)
+    if MODE == "mute":
+        named = ""
     at, words = stop, own
     if MODE == "partial":
         if turn:
