@@ -48,6 +48,7 @@ All three skills run only when you type them; Claude does not start them on its 
 | Hook | `PreToolUse` | Refuses a fifth verifier after four failed rounds. Acts only for step-loop's verifier, on a `step-*` branch. |
 | Script | `scripts/round-cap.sh` | What that hook runs; also records the operator's approval of more rounds. |
 | Script | `scripts/count.py` | Checks and adds up `COUNT.jsonl`, and reads the workers' token use from their transcripts. |
+| Script | `scripts/progress.py` | Keeps the record of the step in progress and says where a restarted session goes on ([Picking up a step](#picking-up-a-step)). |
 
 ## Per-repository settings: `STEP-LOOP.md`
 
@@ -73,7 +74,7 @@ of them writes it.
 | `tier_limits`, `trivial_paths`, `test_paths` | Step tiers: the size a `lite` step may reach, the documentation-only paths a `trivial` step may touch (never Markdown that is the product), and where tests live (editing an existing one sends a lighter step to the full loop). |
 | `full_recheck_paths` | Paths that need the full loop (default `[]`): a step that changes one runs in `full` and gets no [narrow recheck](#narrow-rechecks) after that. `["**"]` does this for every step. |
 | `fingerprint_ignored_paths` | Gitignored paths to include in the verifier's fingerprint (opt-in). |
-| `unattended_log` | The gitignored directory for the dark-mode marker and decision logs (default `.step-decisions/`). |
+| `unattended_log` | The gitignored directory for the progress file, the dark-mode marker and decision logs (default `.step-decisions/`). |
 | `stops_to` | The address that stops go to and that answers come from; not used by the loop yet (see [Answers by message](#answers-by-message)). |
 | `stops_tool` | The tools that send a message (`send`), tell what became of it (`outcome`) and give an answer's sender and text (`read`); not used by the loop yet. |
 
@@ -105,7 +106,9 @@ to the loop, never loosen it.
   verifier the round cap's hook refuses, a red or missing CI run, a merge refused
   because the branch's head moved, a host action, a model's refusal, a step this
   machine cannot verify, a change a worker made to `STEP-LOOP.md` or the dark-mode
-  marker, and anything else that makes the next step untrustworthy.
+  marker, a step in progress that it cannot pick up
+  ([Picking up a step](#picking-up-a-step)), and anything else that makes the next step
+  untrustworthy.
 - Never force-push, never amend a pushed commit, never merge on non-green checks,
   never touch the protected branch, publish nothing outward.
 - Workers run in the foreground, stop what they start, and say so; the orchestrator
@@ -254,6 +257,46 @@ already open, its commits stay, and the full loop adds to them. Every rail holds
 every tier. `COUNT.jsonl` records each step's `tier` and whether it escalated, so you
 can see whether lighter tiers let anything through.
 
+## Picking up a step
+
+A session can end in the middle of a step. When you type `/step-loop:step` again, the loop
+goes on with that step. While it runs, it keeps a small record in
+`<unattended_log>progress.json` (the step, its branch and tier, each verify round with its
+findings, the stops), and `scripts/progress.py resume` compares it with git and names one
+place:
+
+- `plan`: nothing to build from yet; plan again;
+- `build`: build from the plan, or fix the last round's findings;
+- `verify`: there is work that is not committed, which always gets a full round, whatever
+  the record says of an earlier one (a `trivial` step, which has no verifier, has all its
+  checks again instead);
+- `pr`: the work is committed; the loop looks at GitHub and waits for CI or your answer
+  again;
+- `ask`: the record and git disagree, or there is work without a record; the loop stops and
+  asks.
+
+(`none` means that no step is in progress.) The record is never proof. The loop stops and
+asks when the file and git or GitHub disagree, also when recorded work is gone (it may be in
+`git stash list`). The integration branch is brought up to date and its gate run before the
+next new step. An old branch of a merged step is left alone, and the new one gets another
+name; one that is not merged stops the loop. Failed rounds from before the restart still
+count.
+
+The loop also stops if you name another step than the one in progress, or if another
+`claude` process works in this checkout. In [dark mode](#dark-mode) a step in progress that
+it cannot pick up, for any of these reasons, ends the run; a branch that is not merged, found
+when a step is to be started, parks that step and is left as it is.
+
+Not kept: a worker's unfinished thinking, and a step without a record. Limits:
+
+- The file needs `python3` and a gitignored `unattended_log`; without them nothing is
+  recorded and a restart asks, as before.
+- A change made by hand while an implementer was due is taken for the implementer's, and is
+  verified with the rest. Work lost then is noticed only if none of it is left.
+- Do not run two sessions in one checkout.
+- An open stop and an answer's message ids are in the file, but nothing sends or reads
+  messages yet.
+
 ## The count
 
 Each step's commit adds one line to `COUNT.jsonl`: the step's tier, each verify round
@@ -273,9 +316,10 @@ python3 <step-loop>/scripts/count.py check [file]
 python3 <step-loop>/scripts/count.py report [file]
 ```
 
-`count.py` and the `SubagentStop` hook need `python3`. Without it the loop still
-runs, the lines are not checked, and tokens are `null`. The round cap does not need
-it.
+`count.py`, the `SubagentStop` hook and `progress.py` need `python3`. Without it the loop
+still runs, the lines are not checked, tokens are `null` and no progress is recorded. The
+round cap does not need it. A session that allows only listed commands has to allow
+`scripts/progress.py` as well as `count.py`.
 
 ## Dark mode
 
@@ -293,12 +337,14 @@ loop:
   choice; a change to a `DECIDED` or `DARK` decision), and one that hits a hard stop
   (four failed rounds, a verifier the hook refuses, red CI after the fix attempt, CI
   that never starts, a merge refused because the head moved, a host action, a
-  refusal, a step this machine cannot verify). It sets the step to `parked`, leaves
+  refusal, a step this machine cannot verify, a branch of the step that is there
+  already and not merged, which is left as it is). It sets the step to `parked`, leaves
   its work on its branch, and moves on to the next step that does not depend on it;
 - **ends the run** on anything that makes the next step untrustworthy: a change to
   `STEP-LOOP.md` or the marker by a worker, a red gate on the integration branch, an
   `unknown` fingerprint, failing `gh` authentication, a pull that is not a
-  fast-forward, a tree it cannot clean, scratch space it cannot free.
+  fast-forward, a tree it cannot clean, scratch space it cannot free, a step in progress
+  that it cannot [pick up](#picking-up-a-step).
 
 Every rail holds in dark mode: no push to the protected branch, no force-push, no
 merge on red, nothing published, the read-only verifier and its fingerprint. Merges
@@ -439,7 +485,8 @@ The trial of answers by message (`tests/acceptance.sh answer`) has run only agai
 fake model, on Claude Code 2.1.358 (Linux); no real model has been tried.
 
 Not checked: how the agents follow 0.4.0's new instructions in a live run, and GitHub
-refusing a merge because the head moved.
+refusing a merge because the head moved. How a session picks up a step has not been tried
+live either.
 
 ## Tests
 
@@ -454,6 +501,9 @@ refusing a merge because the head moved.
   repository. No model calls.
 - `bash tests/count.sh`: `scripts/count.py` and the hook's command, on a throwaway
   repository with hand-written transcripts. No model calls.
+- `bash tests/progress.sh`: `scripts/progress.py`, which records the step in progress and
+  says where to go on, on throwaway repositories, with `scripts/round-cap.sh` beside it. No
+  model calls.
 - `bash tests/round-cap.sh`: `scripts/round-cap.sh`, run through the hook's command,
   on a throwaway repository with hand-written hook input. No model calls.
 - `bash tests/answer.sh`: the trial of answers by message, run with a real `claude` CLI

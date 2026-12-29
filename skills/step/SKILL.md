@@ -49,7 +49,8 @@ agent's own default (and `verifier_lite`: `sonnet`); `fingerprint_ignored_paths:
 `test_paths: ["test/**", "tests/**", "spec/**", "**/__tests__/**",
 "**/*_test.*", "**/test_*.*", "**/*.test.*", "**/*.spec.*"]`;
 `full_recheck_paths: []`; `unattended_log: .step-decisions/` (the gitignored directory
-that holds the dark-mode marker and decision logs; below, `<unattended_log>`).
+that holds the progress file, the dark-mode marker and decision logs; below,
+`<unattended_log>`).
 
 ## Rules that hold for the whole run
 
@@ -84,8 +85,16 @@ that holds the dark-mode marker and decision logs; below, `<unattended_log>`).
 
 ## Before the first step of a run
 
-1. The working tree is clean: `git status --porcelain --untracked-files=no` prints
-   nothing. If there are changes to tracked files you did not expect, stop and ask.
+1. **Is a step in progress?** Run
+   `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/progress.py" resume`. Its first line names a place:
+   - `none`: no step is in progress and no tracked file is changed. Go on.
+   - `ask`: the record and git disagree, or there is work without a record. Unless it is
+     one of the two cases in "Picking up a step", stop, and give the operator its `why`.
+   - any other: a step is in progress. Do checks 2, 4, 6 and 7, then go to "Picking up a
+     step".
+
+   If the script cannot run, `git status --porcelain --untracked-files=no` must print
+   nothing; if it prints something, stop and ask.
 2. `STEP-LOOP.md` is tracked and unchanged: `git ls-files --error-unmatch
    STEP-LOOP.md` succeeds and `git diff HEAD -- STEP-LOOP.md` is empty. If not,
    stop and ask the operator to commit it to `<integration_branch>` first.
@@ -155,11 +164,84 @@ The verifier gets the following, and nothing else, in every round:
 So it never gets the implementer's reply, what you found yourself, or your view of the
 work.
 
+## Keeping the record
+
+The progress file says how far the step is, for a session that has to pick it up. It is
+never proof. Only the script writes it:
+`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/progress.py" <command>`.
+
+| When | Command |
+|---|---|
+| the step's branch and tier are settled | `start <NN> <tier>` |
+| the planner has returned, before you put anything to the operator | `at build` |
+| the implementer has returned | `at verify` |
+| a verifier is about to go out, before its fingerprint | `round <kind>`, as in `COUNT.md` |
+| the round's outcome is settled as `COUNT.md` defines it (second fingerprint, mutation list, on a PASS your own read of the diff) | `verdict PASS`, or `verdict FAIL` with the `BLOCKING` list on stdin |
+| the step goes to the planner, or escalates (then after the stash) | `at plan`, or `at plan full` |
+| a red CI run goes to the implementer | `at build` |
+| the checks of a `trivial` step have passed | `at passed` |
+| the step is committed | `at pr` |
+| the loop stops for the operator in the middle of a step | `stop <reason>`, with what is needed on stdin |
+| the operator has answered | `answer <id>`, their words on stdin |
+| the step is merged or parked, or the operator says to drop the record | `clear` |
+
+Give stdin as a here-document with a quoted delimiter: findings hold backticks and `$`.
+If a command records nothing, tell the operator once and go on: the loop works without
+the file, and a later session then has to ask.
+
+## Picking up a step
+
+The run goes on with the step in progress. If `$ARGUMENTS` names another, stop and ask.
+If another `claude` process works in this checkout, stop and ask: it may still be running
+the loop. Say what you pick up and why. `git fetch origin`, and check out the recorded
+branch if you are not on it. Checks 3 and 5 wait: do both before the first new step that
+follows this one, whether this one was merged or parked.
+
+The record has the tier, the start time, and the rounds and stops for `COUNT.jsonl`, the
+dispatches and `narrow`. A round without a verdict never finished. Rounds from before the
+restart count, and the hook still has them. An open stop comes first: put it to the
+operator again and wait (in dark mode, handle it as "Dark mode" says).
+
+**A merged branch** is one with a pull request into `<integration_branch>` that is merged
+and has exactly the branch's tip as its head:
+`gh pr list -R "$REPO" --head <branch> --state all --json number,state,headRefOid,baseRefName`.
+
+If the place is `pr`, or the branch has commits that `<integration_branch>` has not, look
+at GitHub first, with that command:
+
+- an open pull request whose head is the branch's tip: with `pr`, go back to the wait it
+  was in, CI or the operator's answer (item 5); with another place, go to that place;
+- with `pr` only: an open one whose head the tip descends from: push, then wait for CI. No
+  pull request at all: push and open it (item 5). A merged branch: the step is done, so
+  bring `<integration_branch>` up to date as item 5 says, `clear`, and go on with the next
+  step;
+- anything else: stop and ask.
+
+Two cases of `ask` are no stop, if nothing in the tree is changed or untracked: the record
+says `pr` and its branch is gone, but a merged pull request has the recorded `head`; or
+there is no record, and the branch you are on is a merged one. `clear`, and go on as for
+`none`.
+
+Then go to the place:
+
+- `plan`: item 1; for a `lite` or `trivial` step, its implementer. If there is no record,
+  `start` one.
+- `build`: item 2, with the last round's findings if it failed, or the red CI run if that is
+  what the fix was for. Tell the worker that the tree may hold an unfinished attempt.
+- `verify`: item 3, with a `full` round, on `models.verifier` for a `lite` step too,
+  whatever the record says of an earlier one. First, for a lighter step, the escalation
+  check; a `trivial` step has all its checks again. If the status row and the `COUNT.jsonl`
+  line are already written, correct them after the PASS; do not add a second.
+
 ## For each step
 
 Read the status table and the step's brief in `PLAN.md`, and, with `issues: true`,
 the issue the brief names (`gh issue view -R "$REPO" <number>`). If a step it
-depends on is not `done`, stop and say so. Create the step's branch from the current
+depends on is not `done`, stop and say so. List what `git branch -a --list '*step-NN-*'`
+shows for this step. If one of them is not a merged branch ("Picking up a step"), stop and
+ask: it may hold work. Leave merged ones, and give the new branch a name that none of them
+has, local or on `origin`: `step-NN-<slug>-2`, then `-3`. Never take an old name, since the
+round cap and the token count go by it. Create the step's branch from the current
 `<integration_branch>`: `step-NN-<slug>`, the slug being a few lowercase words from
 the title. Note the time the step started.
 
@@ -238,7 +320,8 @@ escalates.
    - the round before it failed, on `test` or `doc` findings alone. What you sent back
      yourself after a PASS counts as a finding; a changed or `unknown` fingerprint is a
      `rule` finding;
-   - since that round there was no red CI and no new or revised plan;
+   - since that round there was no red CI, no new or revised plan and no restart ("Picking up
+     a step");
    - `narrow` prints `narrow`:
 
          narrow <full_recheck_paths> -- <test_paths, trivial_paths, docs_that_move> -- \
@@ -350,7 +433,7 @@ escalates.
      the checkout to the repository's default branch, which is usually
      `<protected_branch>`.) Then fast-forward `<integration_branch>` from `origin`
      (`git pull --ff-only origin <integration_branch>`). If that is not a
-     fast-forward, stop and ask.
+     fast-forward, stop and ask. After it, `clear` the record.
 6. **Report and continue.** Give the operator a short report for the step: the
    verdict, the pull request, the CI result, the verifier's notes, the leftover
    processes you stopped, and the unverified, faked and real-probed items. The notes
@@ -441,8 +524,9 @@ refuses, a red or absent CI run, a merge refused because the head moved, a host
 action, a model's refusal, a change to `STEP-LOOP.md` or the dark-mode marker that a
 worker made, an `unknown` fingerprint before a verifier, a step that cannot be
 verified without something this machine lacks and the plan does not cover, the
-operator asking to stop, or any other stop this skill names. When the loop ends, say
-why it ended and which steps are now unblocked.
+operator asking to stop, a step in progress that cannot be picked up (item 1 and "Picking
+up a step"), or any other stop this skill names. When the loop ends, say why it ended and
+which steps are now unblocked.
 
 In dark mode, most of these park one step instead of ending the run; see
 "Dark mode".
@@ -507,23 +591,26 @@ moves on: a planner decision that would change an operator decision, a question 
 may not decide (above), four failed verify rounds, a verifier the hook refuses, red CI
 after the one fix attempt, CI that never starts, a merge refused because the head
 moved, a host action, a model's refusal (do not rephrase it or hand it to another
-worker), and a step that cannot be verified without something this machine lacks and
-the plan does not cover. To park a step:
+worker), a step that cannot be verified without something this machine lacks and
+the plan does not cover, and a branch of the step that is there already and not merged
+("For each step"). To park a step (for such a branch nothing was built: leave it exactly as
+it is, commit nothing on it and `clear` nothing):
 
 - leave any open pull request open. Commit uncommitted work on the step's branch
   (`step <NN>: parked: <reason>`), but do not push it unless it already has a pull
   request;
 - set the step to `parked` in the status table in the next step's commit, and write
   to the decision log why it was parked and what it needs from the operator;
-- check out `<integration_branch>`, make sure the tree is clean, and move on to the
-  next `todo` step whose dependencies are all `done`. Steps that depend on a parked
-  step wait.
+- check out `<integration_branch>`, make sure the tree is clean, `clear` the record, and
+  move on to the next `todo` step whose dependencies are all `done`. Steps that depend on a
+  parked step wait.
 
 **What ends a dark run.** These still stop everything, because the next step could
 not be trusted either: a change to `STEP-LOOP.md` or to the marker made by a worker,
 an `unknown` fingerprint before a verifier, `<gate>` red on `<integration_branch>`, a
 pull of `<integration_branch>` that is not a fast-forward, `gh` failing
-authentication, a tree you cannot get clean, and scratch space you cannot free.
+authentication, a tree you cannot get clean, scratch space you cannot free, and a step in
+progress that cannot be picked up (item 1 and "Picking up a step").
 Record the reason in the decision log, then stop.
 
 **When the run ends** (limits reached, no step left, or a reason above), write a
