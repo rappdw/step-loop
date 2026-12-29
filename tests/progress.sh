@@ -548,6 +548,16 @@ quiet "" at pr full
 quiet "" resume
 quiet "" clear
 quiet "" resume
+quiet "text" stop other --step 07
+kid="$out"
+quiet "" sent "$kid"
+quiet "text" stop other --step 07
+quiet "" drop "$out"
+quiet "" start 07 full
+quiet "text" stop decision
+quiet "" park
+quiet "B" answer "$kid"
+quiet "" resume
 new; quiet "" resume
 git checkout -q build; quiet "" resume
 git checkout -q --detach; quiet "" resume
@@ -588,6 +598,9 @@ for i in 1 2 3 4; do
   kept "stopped" stop decision; sid="$out"
   kept "" sent "$sid"
   kept "go" answer "$sid"
+  kept "" park
+  kept "stopped" stop decision --step 07
+  kept "" drop "$out"
   kept "" clear
   kept "" start 07 full
 done
@@ -655,5 +668,185 @@ setting "unattended_log: 'single/'\r" single
 setting 'unattended_log: first/\nunattended_log: second/' first
 new; git rm -q STEP-LOOP.md; commit "no settings"; must start 07 full
 [ -f $P ] && pass "without STEP-LOOP.md the file is in the default place" || bad "no default place"
+
+# ---- 7. a stop without a record has an id ----
+K=.step-decisions/stops.json
+kfile() { if [ -L $K ]; then echo "link $(readlink $K)"; elif [ -f $K ]; then cat $K; else echo none; fi; }
+# kfield <python expression on the list k of kept stops>
+kfield() { python3 -c 'import json,sys
+k = json.load(open(sys.argv[1]))["stops"]; print(eval(sys.argv[2]))' $K "$1"; }
+open_lines() { printf '%s\n' "$out" | grep -F "open stop: $1 " | wc -l | tr -d ' '; }
+hasnt() { case $2 in *"$3"*) bad "$1 ('$3' in: $2)" ;; *) pass "$1" ;; esac; }
+# refused_both <label> <stdin> <args>: refused, and the file of kept stops is as it was
+refused_both() { local label="$1" k; k="$(kfile)"; refused_in "$@"; same "$label: the kept stops stay" "$(kfile)" "$k"; }
+
+for where in "on build" "on the step's branch" "with a damaged record"; do
+  new
+  case $where in
+    "on build") git checkout -q build ;;
+    with*) mkdir .step-decisions; echo junk > $P ;;
+  esac
+  must_say "needed: A or B" stop other --step 07; a="$out"
+  must_say "more" stop decision --step 07; b="$out"
+  case $a in 07-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) pass "$where: a kept stop's id" ;;
+    *) bad "$where: a kept stop's id: $a" ;; esac
+  [ "$a" != "$b" ] && pass "$where: two in one second differ" || bad "$where: one id for two stops"
+  must sent "$a"
+  must_say "A, please" answer "$a" --message m1 --turn t1
+  same "$where: sent, the words and both ids are kept" \
+    "$(kfield '[k[0]["sent"], k[0]["answer"]["words"], k[0]["answer"]["message"], k[0]["answer"]["turn"]]')" \
+    "[True, 'A, please', 'm1', 't1']"
+  refused_both "$where: a second answer" "B" answer "$a" --message m2
+  refused_both "$where: an unknown id" "B" answer 07-20000101T000000Z
+  case $where in with*) has "$where: the refusal names the damage" "$err" "damaged" ;; esac
+  p resume
+  has "$where: resume lists it as kept" "$out" "open stop: $b (decision), not sent, kept"
+  same "$where: the answered one is not open" "$(open_lines "$a")" 0
+  has "$where: resume prints the kept stops with their text" \
+    "$(printf '%s\n' "$out" | grep '^kept stops: ')" '"text": "needed: A or B"'
+done
+started
+refused_both "a stop beside a record of that step" "t" stop other --step 07
+[ ! -e $K ] && pass "and no file of kept stops is made" || bad "a file was made"
+must_say "t" stop other --step 08; same "beside another step's record it is kept" "$(kfield 'len(k)')" 1
+new; refused_both "a stop without --step and without a record" "t" stop other
+usage "stop with a wrong option" stop other --stop 07
+usage "--step without a number" stop other --step
+usage "--step with what is no number" stop other --step x7
+usage "--step with a word too many" stop other --step 07 now
+[ ! -e $K ] && pass "usage writes no kept stop" || bad "a file was made"
+
+# ---- 8. a parked step's stops last ----
+started
+must_say "A" stop decision; a="$out"; must_say "yes" answer "$a" --message m1
+must_say "B" stop ci_red; b="$out"
+git checkout -q build
+p park; same "park works from build" "$status" 0
+[ ! -e $P ] && pass "the record is gone" || bad "the record stays"
+place "then no step is in progress, whatever is kept" none
+has "the open stop is listed" "$out" "open stop: $b (ci_red), not sent, kept"
+same "the answered one is not listed as open" "$(open_lines "$a")" 0
+same "both stops are kept" "$(kfield 'sorted(x["id"] for x in k) == sorted(["'"$a"'", "'"$b"'"])')" True
+has "resume prints both" "$(printf '%s\n' "$out" | grep '^kept stops: ')" "$a"
+must_say "ok" answer "$b"; same "answer works on a parked step's stop" "$(kfield '[x["answer"]["words"] for x in k]')" "['yes', 'ok']"
+started; p park
+same "park without stops" "$status $([ -e $K ] && echo made) $([ -e $P ] && echo record)" "0  "
+new; refused "park without a record" park
+new; mkdir .step-decisions; echo junk > $P; refused "park with a damaged record" park
+new; printf '%s\n' "$P" "$P.tmp" > .gitignore; commit "only the record is ignored"
+must start 07 full; must_say "a" stop decision
+refused "park where the kept stops would not be ignored" park
+[ -f $P ] && [ ! -e $K ] && pass "the record stays, and nothing else is made" || bad "the record went"
+started; must_say "a" stop decision; must_say "b" stop other --step 08; b="$out"
+must clear
+same "clear drops the record's stops and leaves kept ones" \
+  "$([ -e $P ] && echo record) $(kfield '[x["id"] for x in k]')" " ['$b']"
+
+# ---- 13. start takes a step's kept stops along; drop ----
+new
+must_say "a" stop other --step 07; a="$out"
+must_say "b" stop decision --step 07; b="$out"; must_say "yes" answer "$b"
+must_say "c" stop other --step 07a; c="$out"
+p start 07 full
+same "start with kept stops" "$status" 0
+has "it prints the open one" "$out" "open stop: $a (other), not sent"
+same "it prints only that one" "$(printf '%s\n' "$out" | grep -c '^open stop:')" 1
+same "its step's stops are in the record, open and answered" "$(field '[s["id"] for s in r["stops"]]')" "['$a', '$b']"
+same "another step's stay kept" "$(kfield '[x["id"] for x in k]')" "['$c']"
+new
+must_say "a" stop other --step 08; a="$out"
+must_say "b" stop other --step 08; b="$out"; must_say "yes" answer "$b"
+must start 07 full; must_say "r" stop decision; r="$out"
+must drop "$a"
+same "drop removes an open kept stop" "$(kfield '[x["id"] for x in k]')" "['$b']"
+refused_both "drop of an unknown id" "" drop 08-20000101T000000Z
+refused_both "drop of the record's stop" "" drop "$r"
+has "the reason says it is in the record" "$err" "in the record"
+refused_both "drop of an answered stop" "" drop "$b"
+new; must_say "a" stop other --step 08; a="$out"; echo junk > $P
+must drop "$a"
+same "drop works beside a damaged record" "$(kfield 'len(k)') $(cat $P)" "0 junk"
+
+# ---- 14. a damaged file of kept stops, and one id in both files ----
+new; must_say "a" stop other --step 07; must_say "b" stop other --step 07
+cp $K "$T/kept.json"
+bad_kept() { # bad_kept <label>: on a clean build, with $K as it is now
+  git checkout -q build
+  place "damaged kept stops: $1" ask
+  why "it names the file: $1" "stops.json"
+  why "and says damaged: $1" "damaged"
+  case $out in *"
+kept stops: "*|*"
+open stop: "*) bad "a damaged file is listed: $1" ;; esac
+}
+for content in "" '{"v": 1, "stops": [' '[]'; do
+  new; mkdir .step-decisions; printf '%s' "$content" > $K; bad_kept "'$content'"
+done
+for change in 'r["v"] = 2' 'r["extra"] = 1' 'r["stops"] = {}' 'del r["stops"][0]["sent"]' \
+    'r["stops"][0]["extra"] = 1' 'r["stops"][1]["id"] = r["stops"][0]["id"]' \
+    'r["stops"][0]["id"] = "now"'; do
+  new; mkdir .step-decisions
+  python3 -c 'import json,sys
+r = json.load(open(sys.argv[1])); exec(sys.argv[3]); json.dump(r, open(sys.argv[2], "w"))' "$T/kept.json" $K "$change"
+  bad_kept "$change"
+done
+new; mkdir .step-decisions; cp "$T/kept.json" saved.json; ln -s ../saved.json $K; git add saved.json
+git commit -qm kept; git checkout -q build; git merge -q --ff-only step-07-export; bad_kept "a symlink"
+started; must_say "r" stop decision; r="$out"; echo junk > $K
+place "damaged kept stops beside a record" ask
+why "it names the file beside a record" "stops.json"
+has "the record is still printed" "$out" "record: "
+must sent "$r"; same "a record's stop can still be marked sent" "$(field 'r["stops"][0]["sent"]')" True
+new; mkdir .step-decisions; echo junk > $K
+refused_both "start with damaged kept stops" "" start 07 full
+
+new; printf '%s\n' "$K" "$K.tmp" > .gitignore; commit "only the kept stops are ignored"
+must_say "a" stop other --step 07; a="$out"
+refused_both "start where the record would not be ignored" "" start 07 full
+p resume; same "and the kept stop is still there" "$(open_lines "$a")" 1
+
+started; must_say "a" stop decision; a="$out"; cp $P "$T/before-park.json"
+must park; cp "$T/before-park.json" $P
+p resume
+same "one id in both files is listed once" "$(open_lines "$a")" 1
+hasnt "and not as kept" "$out" "kept"
+must_say "yes" answer "$a"
+same "the answer goes to the record" \
+  "$(field 'r["stops"][0]["answer"]["words"]') $(kfield 'k[0]["answer"]')" "yes None"
+refused_both "the record's answer counts" "no" answer "$a"
+p resume; same "so nothing is open" "$(printf '%s\n' "$out" | grep -c '^open stop:')" 0
+must park
+same "after park there is one, answered" "$(kfield '[(x["id"], x["answer"]["words"]) for x in k]')" "[('$a', 'yes')]"
+
+# ---- 15. parked work never gives pr ----
+own_work() { plan; work; }
+park_commit() { commit "step 07: parked: a host action"; }
+alone()  { new; own_work; park_commit; }
+on_top() { new; own_work; commit; echo more >> src.txt; park_commit; }
+merged() { alone; git checkout -q build; echo other > other.txt; commit "step 08: Other"
+           git checkout -q step-07-export
+           git merge -q --no-ff -m "step 07: parked: build brought in" build; }
+only_plan() { new; plan; park_commit; }
+for shape in alone on_top merged only_plan; do
+  "$shape"
+  case $shape in only_plan) v=build ;; *) v=verify ;; esac
+  must start 07 full; place "parked, $shape, at plan" plan
+  must at build;      place "parked, $shape, at build" build
+  must at verify;     place "parked, $shape, at verify" "$v"
+  must at passed;     place "parked, $shape, at passed" "$v"
+  must at pr;         place "parked, $shape, at pr" ask
+  why "parked, $shape: the reason names the parking commit" "parking commit"
+  echo again >> src.txt
+  must at verify;     place "parked, $shape, then a change" verify
+  must at passed; commit
+  place "parked, $shape, passed and committed" pr
+  must at pr;         place "parked, $shape, recorded as committed" pr
+done
+# What passed may be what is under the parking commit, with nothing left to change.
+alone; must start 07 full; must at passed; books; commit
+place "parked work that passed as it is, then committed" pr
+new; own_work; commit; must start 07 full; must at verify
+place "without a parking commit, built work that is committed is not built again" pr
+must at passed; place "nor at passed" pr
 
 [ "$fails" -eq 0 ] && echo "progress: all passed" || { echo "progress: $fails failed"; exit 1; }

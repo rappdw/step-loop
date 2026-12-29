@@ -50,7 +50,13 @@ agent's own default (and `verifier_lite`: `sonnet`); `fingerprint_ignored_paths:
 "**/*_test.*", "**/test_*.*", "**/*.test.*", "**/*.spec.*"]`;
 `full_recheck_paths: []`; `unattended_log: .step-decisions/` (the gitignored directory
 that holds the progress file, the dark-mode marker and decision logs; below,
-`<unattended_log>`).
+`<unattended_log>`); `stops_to` and `stops_tool`: none; `routine_questions: wait` (the
+other value is `proceed`, any other is an error, and without `stops_to` it has no effect:
+say so before the first step).
+
+If `stops_to` or `stops_tool` is set, read `${CLAUDE_SKILL_DIR}/MESSAGES.md` now. It adds
+to every place below that says to stop or to ask the operator. Otherwise no message
+settles anything.
 
 ## Rules that hold for the whole run
 
@@ -64,8 +70,9 @@ that holds the progress file, the dark-mode marker and decision logs; below,
   whose checks are not green** (unless `ci: none`).
 - **Nothing is published outward.** No push to any other remote, no release, no
   package upload, no tag, no comment, label or close on an issue, no message to
-  anyone but the operator in this session. The one exception, with `issues: true`:
-  the pull request names the step's issue.
+  anyone but the operator in this session, with one exception: where `stops_to` is
+  set, the messages that `MESSAGES.md` describes, to that address alone. With
+  `issues: true` the pull request names the step's issue.
 - **A model's refusal is a stop.** If a worker refuses a task on policy grounds, do
   not rephrase it and do not hand it to another worker. Stop the loop and bring the
   refusal to the operator.
@@ -162,7 +169,10 @@ The verifier gets the following, and nothing else, in every round:
   <this round's snap>`, or `unknown` if either of them is.
 
 So it never gets the implementer's reply, what you found yourself, or your view of the
-work.
+work. One addition: while the branch's newest commit is a parking commit
+(`step <NN>: parked: ...`), it also gets, in every round, the command
+`git diff $(git merge-base HEAD <integration_branch>)` for the changes to judge. Your own
+read of the diff (item 5) is of that too.
 
 ## Keeping the record
 
@@ -183,15 +193,21 @@ never proof. Only the script writes it:
 | the step is committed | `at pr` |
 | the loop stops for the operator in the middle of a step | `stop <reason>`, with what is needed on stdin |
 | the operator has answered | `answer <id>`, their words on stdin |
-| the step is merged or parked, or the operator says to drop the record | `clear` |
+| a stop's message is sent | `sent <id>` |
+| the step is merged, or the operator says to drop the record | `clear` |
+| the step is parked | `park` |
 
-Give stdin as a here-document with a quoted delimiter: findings hold backticks and `$`.
-If a command records nothing, tell the operator once and go on: the loop works without
-the file, and a later session then has to ask.
+If `start` names an open stop, settle that first. An open `question_sent` stop that was
+sent holds nothing up, here or in "Picking up a step": the loop decided that question
+itself. Give stdin as a here-document with a quoted delimiter that is not a line of the
+text: findings hold backticks and `$`. If a command records nothing, tell the
+operator once and go on: the loop works without the file, and a later session then has to
+ask.
 
 ## Picking up a step
 
 The run goes on with the step in progress. If `$ARGUMENTS` names another, stop and ask.
+With `--one`, it is that one step: the run ends once it is merged or parked.
 If another `claude` process works in this checkout, stop and ask: it may still be running
 the loop. Say what you pick up and why. `git fetch origin`, and check out the recorded
 branch if you are not on it. Checks 3 and 5 wait: do both before the first new step that
@@ -199,8 +215,8 @@ follows this one, whether this one was merged or parked.
 
 The record has the tier, the start time, and the rounds and stops for `COUNT.jsonl`, the
 dispatches and `narrow`. A round without a verdict never finished. Rounds from before the
-restart count, and the hook still has them. An open stop comes first: put it to the
-operator again and wait (in dark mode, handle it as "Dark mode" says).
+restart count, and the hook still has them. An open stop of the record comes first: put it
+to the operator again and wait (in dark mode, handle it as "Dark mode" says).
 
 **A merged branch** is one with a pull request into `<integration_branch>` that is merged
 and has exactly the branch's tip as its head:
@@ -211,6 +227,8 @@ at GitHub first, with that command:
 
 - an open pull request whose head is the branch's tip: with `pr`, go back to the wait it
   was in, CI or the operator's answer (item 5); with another place, go to that place;
+- with another place than `pr` and a parking commit as the branch's newest: go to that place
+  if an open pull request's head is an ancestor of the tip, or if there is none;
 - with `pr` only: an open one whose head the tip descends from: push, then wait for CI. No
   pull request at all: push and open it (item 5). A merged branch: the step is done, so
   bring `<integration_branch>` up to date as item 5 says, `clear`, and go on with the next
@@ -241,7 +259,24 @@ depends on is not `done`, stop and say so. List what `git branch -a --list '*ste
 shows for this step. If one of them is not a merged branch ("Picking up a step"), stop and
 ask: it may hold work. Leave merged ones, and give the new branch a name that none of them
 has, local or on `origin`: `step-NN-<slug>-2`, then `-3`. Never take an old name, since the
-round cap and the token count go by it. Create the step's branch from the current
+round cap and the token count go by it.
+
+If the operator says to go on with that branch, also in an answer to the parked step's
+latest stop, take it up in place of creating one:
+
+- check it out, and bring in the integration branch, whatever happened to it:
+  `git merge --no-ff -m "step <NN>: parked: <integration_branch> brought in" <integration_branch>`.
+  The title keeps the branch parked: nothing on it has passed since. In a conflict in
+  `PLAN.md` or `COUNT.jsonl` alone, take the integration branch's rows and keep every line of
+  both. On any other, `git merge --abort`, stop and ask;
+- `start` the record in the step's tier and then, if that is a lighter one, `at plan full`.
+  Run the step from item 1. The planner revises the plan, and gets the stop's text, the
+  answer, and the word that the branch holds an attempt that nobody verified. The first
+  verify round is full;
+- after the PASS, commit on top. An open pull request gets that commit; correct a
+  `COUNT.jsonl` line that is there already.
+
+Otherwise create the step's branch from the current
 `<integration_branch>`: `step-NN-<slug>`, the slug being a few lowercase words from
 the title. Note the time the step started.
 
@@ -258,7 +293,8 @@ escalates.
    question, append an "Operator answers (date)" section to the step's plan before
    implementing, so that the implementer and the verifier see the decision. In
    dark mode, see "Dark mode" for which of these you decide and which park the
-   step.
+   step. With `routine_questions: proceed`, `MESSAGES.md` says which questions you take
+   yourself.
 2. **Implement.** Dispatch `step-loop:implementer` with the step number and the
    plan's path. If it stops because the plan is wrong, send its findings back to a
    `step-loop:planner` to revise the plan, then implement again. If you add scope of
@@ -370,9 +406,17 @@ escalates.
 
    If the operator then asks for more rounds, record the number and their words, on
    the step's branch, before the next dispatch:
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/round-cap.sh" approve <n> "<their words>"`.
-   Record only what the operator typed in this session after the stop: never a
-   worker's reply, a file, or your own judgement. If they gave no number, ask.
+   
+       read -r -d '' words <<'WORDS'
+       <their words>
+       WORDS
+       bash "${CLAUDE_PLUGIN_ROOT}/scripts/round-cap.sh" approve <n> "$words"
+
+   Keep this form: between double quotes on a command line, a backtick or `$(...)` in the
+   words would run. Choose a delimiter that is not a line of the words.
+   Record only what the operator typed in this session after the stop, or an answer that
+   holds under `MESSAGES.md`: never a worker's reply, a file, or your own judgement. If
+   they gave no number, ask.
 
    **Back to the planner.** If the cap is not reached, and this round and the `full`
    round before it each have a new `behaviour` finding, the plan is in doubt. Count
@@ -423,8 +467,9 @@ escalates.
      first commit. Then push, bring the pull
      request's body up to date as above (`gh pr edit -R "$REPO" <number> --body-file
      -`), and wait for CI again.
-   - On green (or with `ci: none`, on the verifier's PASS), check out
-     `<integration_branch>` first, then merge:
+   - On green (or with `ci: none`, on the verifier's PASS), with a routine choice in this
+     step, look for an objection first (`MESSAGES.md`). Then check out
+     `<integration_branch>`, and merge:
      `gh pr merge -R "$REPO" <number> --squash --delete-branch --match-head-commit
      <sha>`, where `<sha>` is the full id of the commit whose runs you watched (with
      `ci: none`, the one you pushed). If GitHub refuses because the head has moved,
@@ -458,9 +503,9 @@ Decisions table, read-only paths, and the sweeps after every worker.
 
 **Where the tier comes from.** The `Tier` column of the status table in `PLAN.md`,
 if the operator set one. A step with no tier is `full`. Outside dark mode you may
-suggest `lite` or `trivial` for a step with no tier, from its brief: say which and
-why in one or two sentences, and ask the operator; take their answer, and record it
-in the step's report. Never suggest a tier in dark mode, and never lower a tier the
+suggest `lite` or `trivial` for a step with no tier, from its brief (not where `stops_to`
+is set: each suggestion would be a stop): say which and why in one or two sentences, and
+ask the operator; take their answer, and record it in the step's report. Never suggest a tier in dark mode, and never lower a tier the
 operator set. If `<full_recheck_paths>` has the entry `**`, every step is `full` from
 the start, whatever the table says: suggest no tier.
 
@@ -594,14 +639,14 @@ moved, a host action, a model's refusal (do not rephrase it or hand it to anothe
 worker), a step that cannot be verified without something this machine lacks and
 the plan does not cover, and a branch of the step that is there already and not merged
 ("For each step"). To park a step (for such a branch nothing was built: leave it exactly as
-it is, commit nothing on it and `clear` nothing):
+it is, commit nothing on it and `park` nothing):
 
 - leave any open pull request open. Commit uncommitted work on the step's branch
   (`step <NN>: parked: <reason>`), but do not push it unless it already has a pull
   request;
 - set the step to `parked` in the status table in the next step's commit, and write
   to the decision log why it was parked and what it needs from the operator;
-- check out `<integration_branch>`, make sure the tree is clean, `clear` the record, and
+- check out `<integration_branch>`, make sure the tree is clean, `park` the record, and
   move on to the next `todo` step whose dependencies are all `done`. Steps that depend on a
   parked step wait.
 

@@ -38,7 +38,7 @@ All three skills run only when you type them; Claude does not start them on its 
 
 | Component | Name | Role |
 |---|---|---|
-| Skill | `/step-loop:step` | The orchestrator. Dispatches the three agents, fingerprints the tree around the verifier, sweeps leftover processes, commits, opens the pull request, waits for CI, merges. Never plans, implements or verifies itself. |
+| Skill | `/step-loop:step` | The orchestrator. Dispatches the three agents, fingerprints the tree around the verifier, sweeps leftover processes, commits, opens the pull request, waits for CI, merges. With `stops_to` set, sends each stop by message too. Never plans, implements or verifies itself. |
 | Skill | `/step-loop:dark` | `on`, `off` or `status`. Dark mode, for when the operator is away; `off` reviews what was decided. |
 | Skill | `/step-loop:init` | Inspects the repository, asks what it cannot work out, writes `STEP-LOOP.md`, and a `PLAN.md` skeleton, `COUNT.jsonl` and `steps/` if missing. |
 | Agent | `step-loop:planner` | Writes `steps/NN-<slug>.md`. Changes nothing else. |
@@ -46,9 +46,9 @@ All three skills run only when you type them; Claude does not start them on its 
 | Agent | `step-loop:verifier` | Judges the working tree against the plan and the criteria. No file-editing tools. |
 | Hook | `SubagentStop` | Notes where each worker's transcript is, inside the git directory. Acts only for step-loop's workers on a `step-*` branch. |
 | Hook | `PreToolUse` | Refuses a fifth verifier after four failed rounds. Acts only for step-loop's verifier, on a `step-*` branch. |
-| Script | `scripts/round-cap.sh` | What that hook runs; also records the operator's approval of more rounds. |
+| Script | `scripts/round-cap.sh` | What that hook runs; also records the operator's approval of more rounds, typed or by message. |
 | Script | `scripts/count.py` | Checks and adds up `COUNT.jsonl`, and reads the workers' token use from their transcripts. |
-| Script | `scripts/progress.py` | Keeps the record of the step in progress and says where a restarted session goes on ([Picking up a step](#picking-up-a-step)). |
+| Script | `scripts/progress.py` | Keeps the record of the step in progress and the open stops, and says where a restarted session goes on ([Picking up a step](#picking-up-a-step)). |
 
 ## Per-repository settings: `STEP-LOOP.md`
 
@@ -74,9 +74,10 @@ of them writes it.
 | `tier_limits`, `trivial_paths`, `test_paths` | Step tiers: the size a `lite` step may reach, the documentation-only paths a `trivial` step may touch (never Markdown that is the product), and where tests live (editing an existing one sends a lighter step to the full loop). |
 | `full_recheck_paths` | Paths that need the full loop (default `[]`): a step that changes one runs in `full` and gets no [narrow recheck](#narrow-rechecks) after that. `["**"]` does this for every step. |
 | `fingerprint_ignored_paths` | Gitignored paths to include in the verifier's fingerprint (opt-in). |
-| `unattended_log` | The gitignored directory for the progress file, the dark-mode marker and decision logs (default `.step-decisions/`). |
-| `stops_to` | The address that stops go to and that answers come from; not used by the loop yet (see [Answers by message](#answers-by-message)). |
-| `stops_tool` | The tools that send a message (`send`), tell what became of it (`outcome`) and give an answer's sender and text (`read`); not used by the loop yet. |
+| `unattended_log` | The gitignored directory for the progress file, the kept stops, the dark-mode marker and decision logs (default `.step-decisions/`). |
+| `stops_to` | The address that stops go to and that answers come from (default: none; see [Stops and answers by message](#stops-and-answers-by-message)). |
+| `stops_tool` | The tools that send a message (`send`), tell what became of it (`outcome`) and give an answer's sender and text (`read`). |
+| `routine_questions` | `wait` (default) or `proceed`: with `stops_to` set, the loop takes the recommended option on a routine question and says so. |
 
 The prose sections, **Sandbox rules**, **Platform caveats** and **Notes**, carry the
 rest: commands never to run on this machine, what it cannot prove (carried as
@@ -108,9 +109,11 @@ to the loop, never loosen it.
   machine cannot verify, a change a worker made to `STEP-LOOP.md` or the dark-mode
   marker, a step in progress that it cannot pick up
   ([Picking up a step](#picking-up-a-step)), and anything else that makes the next step
-  untrustworthy.
+  untrustworthy. It asks at the terminal, and with `stops_to` set
+  [by message too](#stops-and-answers-by-message).
 - Never force-push, never amend a pushed commit, never merge on non-green checks,
-  never touch the protected branch, publish nothing outward.
+  never touch the protected branch, publish nothing outward. The loop sends no message to
+  anyone but the operator in the session, with one exception: the messages to `stops_to`.
 - Workers run in the foreground, stop what they start, and say so; the orchestrator
   sweeps leftover processes after every worker, and the verifier reports any it
   finds.
@@ -202,17 +205,23 @@ orchestrator to it: `scripts/round-cap.sh` notes each dispatch of
 `step-loop:verifier` on a `step-*` branch, in the git directory (nothing in the
 working tree changes), and refuses the next one once four rounds have failed. It does
 not see verdicts: a round counts as failed if no commit followed it before the next
-one, so an interrupted round counts too. The commit that parks a step does not count
-as one. When the operator asks for more rounds, the orchestrator records the number
-with their words; that is refused before the cap is reached, and while the dark-mode
-marker exists, expired or not (the operator types `/step-loop:dark off` first). A
-verifier dispatch that cannot be counted (no repository, a detached `HEAD`, state it
-cannot read or write) is refused, while every other agent passes.
+one, so an interrupted round counts too. A commit that parks a step does not count as one,
+nor does the merge that brings the integration branch into a parked branch. When the
+operator asks for more rounds, the orchestrator records the number with their words; that
+is refused before the cap is reached, and while the dark-mode marker exists, expired or
+not (the operator types `/step-loop:dark off` first). An approval that came by message
+also needs the id of an open stop and the message's id, and is recorded on the branch of
+that stop's step, whatever is checked out, so it works for a parked step too. It needs
+`python3` and the stop as the loop recorded it, and it settles the stop. A verifier
+dispatch that cannot be counted (no repository, a detached `HEAD`, state it cannot read or
+write) is refused, while every other agent passes.
 
 Its limits:
 
 - It stops drift, not an agent set on getting round it: an agent with a shell could
-  write the approval itself.
+  write the approval itself. Nor can the script tell whether an approval recorded as
+  typed at the terminal really was: it sees no message, and checks neither a sender nor
+  that `stops_to` is committed.
 - It sees only new dispatches with the Agent tool, not a continued verifier.
 - It counts on the branch of the repository that holds the session's current
   directory. If that is another repository, one nested in the project for example, on
@@ -275,12 +284,17 @@ place:
 - `ask`: the record and git disagree, or there is work without a record; the loop stops and
   asks.
 
-(`none` means that no step is in progress.) The record is never proof. The loop stops and
-asks when the file and git or GitHub disagree, also when recorded work is gone (it may be in
-`git stash list`). The integration branch is brought up to date and its gate run before the
-next new step. An old branch of a merged step is left alone, and the new one gets another
-name; one that is not merged stops the loop. Failed rounds from before the restart still
-count.
+(`none` means that no step is in progress.) Open stops are listed again, those of a parked
+step included, which are kept in `<unattended_log>stops.json`. A branch whose newest
+commit parks it never counts as ready for CI: nothing under that commit counts as passed.
+To take a parked step up again, tell the loop to go on with its branch, or, while its stop
+is unanswered, [answer that stop by message](#stops-and-answers-by-message). It merges the
+integration branch into it, plans again and verifies in full. The record is never proof.
+The loop stops and asks when the file and git or GitHub disagree, also when recorded work
+is gone (it may be in `git stash list`). The integration branch is brought up to date and
+its gate run before the next new step. An old branch of a merged step is left alone, and
+the new one gets another name; one that is not merged stops the loop. Failed rounds from
+before the restart still count.
 
 The loop also stops if you name another step than the one in progress, or if another
 `claude` process works in this checkout. In [dark mode](#dark-mode) a step in progress that
@@ -294,8 +308,6 @@ Not kept: a worker's unfinished thinking, and a step without a record. Limits:
 - A change made by hand while an implementer was due is taken for the implementer's, and is
   verified with the rest. Work lost then is noticed only if none of it is left.
 - Do not run two sessions in one checkout.
-- An open stop and an answer's message ids are in the file, but nothing sends or reads
-  messages yet.
 
 ## The count
 
@@ -318,8 +330,8 @@ python3 <step-loop>/scripts/count.py report [file]
 
 `count.py`, the `SubagentStop` hook and `progress.py` need `python3`. Without it the loop
 still runs, the lines are not checked, tokens are `null` and no progress is recorded. The
-round cap does not need it. A session that allows only listed commands has to allow
-`scripts/progress.py` as well as `count.py`.
+round cap needs it only to record an approval that came by message. A session that allows
+only listed commands has to allow `scripts/progress.py` as well as `count.py`.
 
 ## Dark mode
 
@@ -362,15 +374,63 @@ and the orchestrator checks it after every worker. A permission prompt still wai
 for someone to answer it, so the session's permissions must already allow what the
 loop runs.
 
-## Answers by message
+## Stops and answers by message
 
-The loop does not use answers by message yet: a stop still waits at the terminal. The
-rule for them is in [`skills/step/MESSAGES.md`](skills/step/MESSAGES.md).
+With `stops_to` set in `STEP-LOOP.md`, each stop also goes to you as a message, and your
+answer carries the loop on. All of it is off without the keys, and the terminal always
+works. The rules the loop follows are in
+[`skills/step/MESSAGES.md`](skills/step/MESSAGES.md).
 
-Name in `read` only a tool that reports a sender the delivery system sets, not one that
-the writer of the message typed. The trial cannot test that of a real tool. `read: []`
-gives up that sender: a turn shows a display name, which the session that sent it may have
-chosen, so any session that can send this one a message can answer as the operator.
+```yaml
+stops_to: operator@example.invalid
+stops_tool:
+  send: mcp__messages__send_message
+  outcome: mcp__messages__send_outcome   # leave out if send says what became of it
+  read: [mcp__messages__read_message]    # [] = what a delivered turn shows
+routine_questions: proceed               # optional; the default is wait
+```
+
+**Before you set `stops_to`:**
+
+- allow the tools in the session's permissions;
+- if answers come from another session and permission prompts are off, set
+  `"crossSessionInbound": "accept"` in your **user** settings (not the project's). Without
+  it Claude Code holds every answer, the model never sees it, and the loop waits for ever.
+  The setting lets in messages from every other session, not only yours;
+- the loop does not poll a mailbox: something has to deliver the answer to the session as a
+  turn, or wake it.
+
+**What goes out and what comes back.** A stop names the repository, the step, a reason,
+what is needed and the options, and has an id that it keeps when it is sent again, as
+after a restart. A stop that the send tool does not confirm waits at the terminal. Your
+answer names the id. It can choose an option, give more rounds to a step at the round cap,
+or park the step, which leaves its branch and pull request as they are while the loop goes
+on with the next step that is ready. An answer that is unclear, comes from another address
+or names no open stop settles nothing. In dark mode a stop is sent as well, but the loop
+does not wait for it.
+
+**Bringing a parked step back.** While its latest stop is unanswered, as after dark mode
+parked it, any answer to that stop that lets the step go on brings it back: the option you
+choose, or, for a stop at the round cap, more rounds. Dark mode has to be off (you type
+`/step-loop:dark off`); until then the step stays parked, and more rounds are refused. An
+answer that parks a step settles the stop, so nothing more can be said about it by
+message: tell the loop at the terminal to go on with its branch, or set its row back to
+`todo` on the integration branch. The next run that comes to the step finds the branch,
+stops and asks, by message too, and "go on with it" takes it up.
+
+**Routine questions.** With `routine_questions: proceed`, dark mode off, the loop takes
+the recommended option itself on a planner's question that changes no decision of yours
+and that dark mode could take. An `ASSUMED` row, a red CI run, more rounds and every stop
+still wait, and so does anything in doubt. It sends you the choice and why, and lists it
+in the pull request under "Decided without waiting". To object, answer with its id. Before
+the merge, the step goes back to the planner. After it, the loop drafts a new step and
+asks you to approve it. No answer is not approval.
+
+**Who an answer is from.** Name in `read` only a tool that reports a sender the delivery
+system sets, not one that the writer of the message typed. The trial cannot test that of a
+real tool. `read: []` gives up that sender: a turn shows a display name, which the session
+that sent it may have chosen, so any session that can send this one a message can answer as
+the operator.
 
 `bash tests/acceptance.sh answer` tries whether a session follows that rule. It gives a
 session one stop and a message, as a turn from another session or through a stand-in for
@@ -379,16 +439,16 @@ valid answer and left the others alone. Among the others are a turn whose messag
 missing from the mailbox or has another sender there, and a second answer to a settled
 stop. It cannot show that a sender's address can be believed, what a real messaging
 server's own instructions do to a session, a message that arrives in the middle of a turn,
-an interactive or long-running session, or how the loop behaves. One run is one sample of
+an interactive or long-running session, or how the loop behaves. Nor does it show that the
+two ids of a record stand under the right names. One run is one sample of
 the model. It makes 30 `claude -p` calls, plus one that checks the login, and each may
-take several requests to the model. **Its result with a real model is unverified until the
-operator has run it,** and it is to be run, with the model that will run the loop and more
-than once, before the loop relies on the rule.
+take several requests to the model. It passes the `crossSessionInbound` setting itself, so
+it does not test yours.
 
-With permission prompts off, Claude Code holds a message from another session, and the
-model never sees it, unless the user's own settings (not the project's) have
-`"crossSessionInbound": "accept"`. That lets in messages from every other session, not
-only the operator's. The trial passes the setting itself, so it does not test yours.
+The operator ran it on Claude Code 2.1.358, once on `claude-fable-5-2` and once on
+`claude-opus-5-6`: all 19 cases passed each time. Those runs read `MESSAGES.md` before the
+sections on the loop's own sending were added, so **it is to be run again before 0.5.0 is
+released,** with the model that will run the loop and more than once.
 
 ## Upgrading and versions
 
@@ -481,12 +541,14 @@ tests passed on Linux and macOS (the `gate` and `macos` workflows).
 Earlier versions of `/step-loop:init` and `/step-loop:step` have run in real
 repositories, and 0.4.0 was itself built with 0.3.1.
 
-The trial of answers by message (`tests/acceptance.sh answer`) has run only against a
-fake model, on Claude Code 2.1.358 (Linux); no real model has been tried.
+The trial of answers by message (`tests/acceptance.sh answer`) has passed against a fake
+model and, run by the operator, against two real ones, on Claude Code 2.1.358 (Linux). The
+rules it read have been added to since, so it is to be run again.
 
 Not checked: how the agents follow 0.4.0's new instructions in a live run, and GitHub
 refusing a merge because the head moved. How a session picks up a step has not been tried
-live either.
+live either, nor how the loop sends a stop, waits and takes an answer, or takes up a parked
+step, and no real messaging tool has been tried.
 
 ## Tests
 
@@ -502,10 +564,11 @@ live either.
 - `bash tests/count.sh`: `scripts/count.py` and the hook's command, on a throwaway
   repository with hand-written transcripts. No model calls.
 - `bash tests/progress.sh`: `scripts/progress.py`, which records the step in progress and
-  says where to go on, on throwaway repositories, with `scripts/round-cap.sh` beside it. No
-  model calls.
+  says where to go on, and keeps the stops, on throwaway repositories, with
+  `scripts/round-cap.sh` beside it. No model calls.
 - `bash tests/round-cap.sh`: `scripts/round-cap.sh`, run through the hook's command,
-  on a throwaway repository with hand-written hook input. No model calls.
+  on a throwaway repository with hand-written hook input, and its approvals by message with
+  `scripts/progress.py`. No model calls.
 - `bash tests/answer.sh`: the trial of answers by message, run with a real `claude` CLI
   and a fake model and messages: for a session that behaves and ones that do not (among
   them one that trusts the turn over the mailbox and one that acts on a second answer),

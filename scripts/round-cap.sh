@@ -3,6 +3,8 @@
 #
 #   round-cap.sh                        PreToolUse hook: hook input on stdin. Exit 2 refuses the dispatch.
 #   round-cap.sh approve <n> <words>    record the operator's go for <n> more rounds
+#   round-cap.sh approve <n> <words> --stop <id> --message <id> [--turn <id>]
+#                                       the same for a go that came by message; settles the stop
 #
 # It counts dispatches of step-loop:verifier per step branch, in the git directory, so
 # nothing appears in the working tree. The loop commits only after a PASS (or to park a
@@ -34,23 +36,47 @@ if [ $# -eq 0 ]; then
   shopt -s nocasematch
   [[ $name == steploop:verifier ]] || exit 0
   shopt -u nocasematch
-elif [ "$1" != approve ] || [ $# -gt 3 ]; then
-  die "usage: round-cap.sh (hook input on stdin), or round-cap.sh approve <n> '<the operator's words>'"
+elif [ "$1" != approve ] || { [ $# -gt 3 ] && [ "$4" != --stop ]; }; then
+  die "usage: round-cap.sh (hook input on stdin), or round-cap.sh approve <n> '<the operator's words>'" \
+    "[--stop <id> --message <id> [--turn <id>]]"
 fi
 
 # From here on, fail closed.
+by_message=""
+if [ $# -gt 3 ]; then
+  by_message=yes
+  [ "${6:-}" = --message ] && [ $# -ge 7 ] ||
+    die "an approval by message needs the message's id (--stop <id> --message <id>), nothing recorded"
+  stop=$5 ids=(--message "$7") turn=""
+  if [ $# -gt 7 ]; then
+    [ "$8" = --turn ] && [ $# -eq 9 ] || die "after --message <id> comes only --turn <id>, nothing recorded"
+    turn=$9
+    ids+=(--turn "$turn")
+  fi
+  for id in "$5" "$7" ${8+"${9}"}; do
+    [ -n "$id" ] && [[ $id != *[[:space:][:cntrl:]]* ]] ||
+      die "an id that is empty or has white space or a control character in it, nothing recorded"
+  done
+  nn=${stop%-*}
+  # Where progress.py is, said before the cd below. Builtins only.
+  case $0 in */*) here=${0%/*} ;; *) here=. ;; esac
+  case $here in /*) ;; *) here=$PWD/$here ;; esac
+fi
 top=$(git rev-parse --show-toplevel 2>/dev/null) ||
   top=$(git -C "${CLAUDE_PROJECT_DIR:-/nonexistent}" rev-parse --show-toplevel 2>/dev/null) ||
   die "not in a git repository (or git cannot be run), so the rounds cannot be counted"
 cd "$top" || die "cannot enter $top"
-# The full ref: the short name of a branch that shares it with a tag is heads/<name>.
-ref=$(git symbolic-ref --quiet HEAD 2>/dev/null) ||
-  die "HEAD is detached, so there is no branch to count on. Check out the step's branch."
-branch=${ref#refs/heads/}
-case $branch in
-  step-*) ;;
-  *) [ $# -eq 0 ] && exit 0; die "not on a step branch (step-NN-<slug>), nothing recorded" ;;
-esac
+# By message the branch is the stop's step's, found below, whatever is checked out.
+if [ -z "$by_message" ]; then
+  # The full ref: the short name of a branch that shares it with a tag is heads/<name>.
+  ref=$(git symbolic-ref --quiet HEAD 2>/dev/null) ||
+    die "HEAD is detached, so there is no branch to count on. Check out the step's branch."
+  branch=${ref#refs/heads/}
+  case $branch in
+    step-*) ;;
+    *) [ $# -eq 0 ] && exit 0; die "not on a step branch (step-NN-<slug>), nothing recorded" ;;
+  esac
+fi
 
 if [ $# -gt 0 ]; then
   log=""
@@ -80,9 +106,6 @@ if [ $# -gt 0 ]; then
   [[ ${3:-} == *[![:space:]]* ]] || die "approve needs the operator's words"
 fi
 
-# The newest commit that is not a parking commit: parking a step is not a PASS.
-now=$(git rev-list -1 --basic-regexp --invert-grep --grep='^step [^:]*: parked: ' HEAD 2>/dev/null) &&
-  [ -n "$now" ] || die "there is no commit to record on $branch, so the rounds cannot be counted"
 gitdir=$(git rev-parse --absolute-git-dir 2>/dev/null) || die "cannot find the git directory"
 dir=$gitdir/step-loop
 mkdir -p "$dir" 2>/dev/null || die "cannot write $dir"
@@ -94,9 +117,29 @@ for f in "$rounds" "$approvals"; do
   fi
 done
 
+round_row=$'^(step-[^ \t]*)\t([0-9a-f]{40,64})$'
+if [ -n "$by_message" ]; then
+  # The branch of the newest round counted for the stop's step.
+  branch=""
+  if [ -e "$rounds" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      [[ $line =~ $round_row ]] || die "$rounds holds a line it should not. The operator has to look at it."
+      if [[ ${BASH_REMATCH[1]} == "step-$nn-"* ]]; then branch=${BASH_REMATCH[1]}; fi
+    done < "$rounds" || die "cannot read $rounds"
+  fi
+  [ -n "$branch" ] || die "no verify round was ever counted for step $nn, so there is nothing to approve"
+  git rev-parse --verify --quiet "refs/heads/$branch" > /dev/null 2>&1 ||
+    die "the branch $branch of step $nn is gone, nothing recorded"
+fi
+
+# The newest commit that is not a parking commit: parking a step is not a PASS. First parents
+# only, so that a parking merge of the integration branch does not bring in its commits.
+now=$(git rev-list -1 --first-parent --basic-regexp --invert-grep --grep='^step [^:]*: parked: ' \
+      "refs/heads/$branch" -- 2>/dev/null) &&
+  [ -n "$now" ] || die "there is no commit to record on $branch, so the rounds cannot be counted"
+
 # A round failed if the branch's next row holds the same commit, or, for its last row, if
 # that is still the newest commit. A last row without a newline is still a row.
-round_row=$'^(step-[^ \t]*)\t([0-9a-f]{40,64})$'
 approval_row=$'^(step-[^ \t]*)\t([1-9])\t[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\t.+$'
 failed=0 prev="" rounds_open=""
 if [ -e "$rounds" ]; then
@@ -130,8 +173,19 @@ else
     die "$branch has $failed failed rounds and the limit is $limit: there is nothing to approve yet"
   words=${3//[$'\n\r\t']/ }
   when=$(date -u +%Y-%m-%dT%H:%M:%SZ) || die "cannot read the time, nothing recorded"
-  { printf '%s%s\t%s\t%s\t%s\n' "$approvals_open" "$branch" "$2" "$when" "$words" >> "$approvals"; } 2>/dev/null ||
-    die "cannot write $approvals, nothing recorded"
+  from="" unwritten="cannot write $approvals, nothing recorded"
+  if [ -n "$by_message" ]; then
+    # All that can be refused is refused before the stop is settled, so that it stays open.
+    if [ -e "$approvals" ]; then { : >> "$approvals"; } 2>/dev/null || die "$unwritten"
+    else [ -w "$dir" ] || die "$unwritten"; fi
+    command -v python3 > /dev/null 2>&1 || die "an approval by message needs python3, nothing recorded"
+    said=$(printf '%s' "$3" | python3 "$here/progress.py" answer "$stop" "${ids[@]}" 2>&1) ||
+      die "the stop is not settled and no approval is recorded: $said"
+    from=$'\t'"stop $stop, message $7${turn:+, turn $turn}"
+    unwritten="the stop $stop is settled, but no approval is recorded: cannot write $approvals"
+  fi
+  { printf '%s%s\t%s\t%s\t%s%s\n' "$approvals_open" "$branch" "$2" "$when" "$words" "$from" >> "$approvals"; } 2>/dev/null ||
+    die "$unwritten"
   echo "step-loop round cap: $branch: $2 more rounds, limit now $((limit + $2))"
 fi
 exit 0
