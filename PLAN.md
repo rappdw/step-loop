@@ -25,7 +25,7 @@ is off by default, and the terminal always works.
 | 06a | An answer's sender comes from the mailbox | 06 | | done |
 | 07 | Picking up a step in progress | — | | done |
 | 08 | Stops, answers and routine questions by message | 06a, 07 | | done |
-| 09 | Starting without a person, and steps that are not ready | 07 | | todo |
+| 09 | Starting without a person, and steps that are not ready | 07 | | done |
 | 10 | Dark mode by message | 08 | | todo |
 | 11 | Waiting for an outside review | 08 | | todo |
 | 12 | Init, upgrade notes and version 0.5.0 | 09, 10, 11 | | todo |
