@@ -4,9 +4,10 @@ A Claude Code plugin that takes a project from a written plan to merged code, on
 step at a time. Each step of `PLAN.md` goes through three agents with separate
 contexts: a **planner**, an **implementer** and a **read-only verifier**. A step that
 passes is committed, opened as a pull request against an integration branch, and
-merged once CI is green; then the loop moves on to the next step. The operator
-decides what is built, confirms the decisions the loop runs on, and alone moves the
-protected branch.
+merged once CI is green (and, where you ask for it, once an
+[outside review](#waiting-for-an-outside-review) has passed); then the loop moves on to the
+next step. The operator decides what is built, confirms the decisions the loop runs on, and
+alone moves the protected branch.
 
 The loop merges pull requests, so it is opt-in: install it in a repository on
 purpose, and run `/step-loop:init` there before the first `/step-loop:step`.
@@ -44,7 +45,7 @@ acts on your messages about dark mode, and switches it only with `dark_from_stop
 
 | Component | Name | Role |
 |---|---|---|
-| Skill | `/step-loop:step` | The orchestrator. Dispatches the three agents, fingerprints the tree around the verifier, sweeps leftover processes, commits, opens the pull request, waits for CI, merges. With `stops_to` set, sends each stop by message too. Never plans, implements or verifies itself. |
+| Skill | `/step-loop:step` | The orchestrator. Dispatches the three agents, fingerprints the tree around the verifier, sweeps leftover processes, commits, opens the pull request, waits for CI, merges. With `review` set, asks for an outside review and waits for it. With `stops_to` set, sends each stop by message too. Never plans, implements or verifies itself. |
 | Skill | `/step-loop:dark` | `on`, `off` or `status`. Dark mode, for when the operator is away; `off` reviews what was decided. |
 | Skill | `/step-loop:init` | Inspects the repository, asks what it cannot work out, writes `STEP-LOOP.md`, and a `PLAN.md` skeleton, `COUNT.jsonl` and `steps/` if missing. |
 | Skill | `step-loop:agent-start` | How the session's own agent starts a run, or goes on with a step in progress, where `agent_start: true`. It runs the loop of `/step-loop:step` from the same text. Nobody types it. |
@@ -54,9 +55,10 @@ acts on your messages about dark mode, and switches it only with `dark_from_stop
 | Agent | `step-loop:verifier` | Judges the working tree against the plan and the criteria. No file-editing tools. |
 | Hook | `SubagentStop` | Notes where each worker's transcript is, inside the git directory. Acts only for step-loop's workers on a `step-*` branch. |
 | Hook | `PreToolUse` | Refuses a fifth verifier after four failed rounds. Acts only for step-loop's verifier, on a `step-*` branch. |
-| Script | `scripts/round-cap.sh` | What that hook runs; also records the operator's approval of more rounds, typed or by message. |
+| Script | `scripts/round-cap.sh` | What that hook runs; also records the operator's approval of more rounds, typed or by message, and counts failed outside reviews. |
 | Script | `scripts/count.py` | Checks and adds up `COUNT.jsonl`, and reads the workers' token use from their transcripts. |
 | Script | `scripts/progress.py` | Keeps the record of the step in progress and the open stops, and says where a restarted session goes on ([Picking up a step](#picking-up-a-step)). |
+| Script | `scripts/review.py` | Says what the checks of a commit mean where `review` is set, and waits for them. |
 | Script | `scripts/start.py` | Checks that `agent_start` allows a start, and asks `step_ready` whether a step can start. |
 | Script | `scripts/dark.py` | Writes and removes the dark-mode marker for a message, where `dark_from_stops_to` allows it, and remembers the requests, so that each message works once. |
 
@@ -72,7 +74,7 @@ of them writes it.
 | `focused_test` | Optional narrower form, used while working and for mutation probes. |
 | `integration_branch` | Where steps are merged (e.g. `build`). |
 | `protected_branch` | Never touched by the loop (e.g. `main`). |
-| `ci` | `required` (merge only when every run for the head commit passed) or `none`. |
+| `ci` | `required` (merge only when every run for the head commit passed) or `none`. With `review` set, see [Waiting for an outside review](#waiting-for-an-outside-review). |
 | `issues` | `true` if each step names an issue in the tracker. |
 | `commit_title`, `pr_title`, `issue_trailer` | Title formats and the closing trailer, with `<NN>`, `<Title>`, `<issue>` filled in by the loop. |
 | `read_only_paths` | Paths no step edits. `.claude/` and `STEP-LOOP.md` always are. A change there ships as a patch file for the operator (a host action). |
@@ -91,6 +93,8 @@ of them writes it.
 | `agent_start` | `true` if the session's own agent may start a run (default `false`; see [Starting without a person](#starting-without-a-person)). |
 | `step_ready` | A command that may hold back the step the loop is about to start (default: none). |
 | `dark_from_stops_to` | `true` if a message from `stops_to` may switch dark mode (default `false`; no effect without `stops_to`; see [By message](#by-message)). |
+| `review` | A check that must be green before a step merges, where the review is asked for and when to remind (default: none; see [Waiting for an outside review](#waiting-for-an-outside-review)). |
+| `split_commit` | `true` for two commits per step (default `false`; see [Two commits for each step](#two-commits-for-each-step)). |
 
 The prose sections, **Sandbox rules**, **Platform caveats** and **Notes**, carry the
 rest: commands never to run on this machine, what it cannot prove (carried as
@@ -120,14 +124,16 @@ to the loop, never loosen it.
 - It stops and asks on: a choice that is the operator's, four failed verify rounds, a
   verifier the round cap's hook refuses, a red or missing CI run, a merge refused because
   the branch's head moved, a host action, a model's refusal, a step this machine cannot
-  verify, a change a worker made to `STEP-LOOP.md` or the dark-mode marker, a step in
-  progress that it cannot pick up ([Picking up a step](#picking-up-a-step)), a
-  `step_ready` that fails in another way than exit 1, and anything else that makes the
-  next step untrustworthy. It asks at the terminal, and with `stops_to` set
+  verify, a change a worker made to `STEP-LOOP.md` or the dark-mode marker, an outside
+  review that cannot be had, a step in progress that it cannot pick up
+  ([Picking up a step](#picking-up-a-step)), a `step_ready` that fails in another way than
+  exit 1, and anything else that makes the next step untrustworthy. It asks at the terminal,
+  and with `stops_to` set
   [by message too](#stops-and-answers-by-message).
 - Never force-push, never amend a pushed commit, never merge on non-green checks,
   never touch the protected branch, publish nothing outward. The loop sends no message to
-  anyone but the operator in the session, with one exception: the messages to `stops_to`.
+  anyone but the operator in the session, with two exceptions: the messages to `stops_to`,
+  and, where `review` is set, those to `review.request_to`.
 - Workers run in the foreground, stop what they start, and say so; the orchestrator
   sweeps leftover processes after every worker, and the verifier reports any it
   finds.
@@ -163,9 +169,9 @@ verifier then runs the gate, checks that each earlier finding is fixed, reads wh
 changed, and applies the rules to those changes. It does not check every criterion
 again.
 
-A round is full all the same after red CI, after a changed fingerprint, after a new
-or revised plan, and when the loop's snapshots of the tree cannot tell. A step may
-merge on a narrow PASS; its pull request then carries the last full round's report
+A round is full all the same after red CI, after a failed outside review, after a changed
+fingerprint, after a new or revised plan, and when the loop's snapshots of the tree cannot
+tell. A step may merge on a narrow PASS; its pull request then carries the last full round's report
 too (for a `lite` step without one, the last reduced round's).
 
 `full_recheck_paths` names paths where that is not enough. A `lite` or `trivial` step
@@ -231,6 +237,11 @@ that stop's step, whatever is checked out, so it works for a parked step too. It
 dispatch that cannot be counted (no repository, a detached `HEAD`, state it cannot read or
 write) is refused, while every other agent passes.
 
+A failed [outside review](#waiting-for-an-outside-review) counts as a failed round too, once
+for each commit, although a commit followed the verifier's PASS: the loop records it with
+`scripts/round-cap.sh review <commit>`, also while the dark-mode marker exists. So it is
+counted because the loop records it, and one that it does not record is not counted.
+
 Its limits:
 
 - It stops drift, not an agent set on getting round it: an agent with a shell could
@@ -286,16 +297,20 @@ can see whether lighter tiers let anything through.
 A session can end in the middle of a step. When you type `/step-loop:step` again, or the
 session's agent [starts a run](#starting-without-a-person), the loop goes on with that
 step. While it runs, it keeps a small record in `<unattended_log>progress.json` (the step,
-its branch and tier, each verify round with its findings, the stops), and
+its branch and tier, each verify round and failed review with its findings, when a review was
+asked for, the stops), and
 `scripts/progress.py resume` compares it with git and names one place:
 
 - `plan`: nothing to build from yet; plan again;
 - `build`: build from the plan, or fix the last round's findings;
 - `verify`: there is work that is not committed, which always gets a full round, whatever
   the record says of an earlier one (a `trivial` step, which has no verifier, has all its
-  checks again instead);
-- `pr`: the work is committed; the loop looks at GitHub and waits for CI or your answer
-  again;
+  checks again instead). So does a step on which nothing has changed since a failed outside
+  review;
+- `count`: with [`split_commit`](#two-commits-for-each-step), the first of a step's two
+  commits is there and the second is not; the loop makes it;
+- `pr`: the work is committed; the loop looks at GitHub and waits for CI, the review or your
+  answer again;
 - `ask`: the record and git disagree, or there is work without a record; the loop stops and
   asks.
 
@@ -327,8 +342,9 @@ Not kept: a worker's unfinished thinking, and a step without a record. Limits:
 ## The count
 
 Each step's commit adds one line to `COUNT.jsonl`: the step's tier, each verify round
-with its verdict and its blocking findings by kind, why the loop stopped, what went
-to the operator, and each role's output and cache-read tokens (`null` when they
+with its verdict and its blocking findings by kind (a failed
+[outside review](#waiting-for-an-outside-review) is a round of its own), why the loop stopped,
+what went to the operator, and each role's output and cache-read tokens (`null` when they
 cannot be read). A line may also have an `ext` object for the repository's own facts,
 which `check` accepts as it is. The format is
 [`skills/step/COUNT.md`](skills/step/COUNT.md); lines from before version 2 stay as
@@ -348,9 +364,10 @@ still runs, the lines are not checked, tokens are `null` and no progress is reco
 round cap needs it only to record an approval that came by message. `scripts/start.py` needs
 it too: without it a run cannot be started by the agent, and with `step_ready` set the loop
 stops. `scripts/dark.py` needs it as well: without it dark mode cannot be switched by
-message. A session that allows only listed commands has to allow `scripts/progress.py` as well
-as `count.py`, `start.py` where `step_ready` is set, and `dark.py` where `dark_from_stops_to`
-is `true`.
+message. With `review` set, nothing merges without it, since `scripts/review.py` needs it. A
+session that allows only listed commands has to allow `scripts/progress.py` as well as
+`count.py`, `start.py` where `step_ready` is set, `dark.py` where `dark_from_stops_to` is
+`true`, and `review.py` and `round-cap.sh` where `review` is set.
 
 ## Dark mode
 
@@ -367,9 +384,9 @@ loop:
   too;
 - **parks** a step it may not decide (no recommendation; low confidence on a costly
   choice; a change to a `DECIDED` or `DARK` decision), and one that hits a hard stop
-  (four failed rounds, a verifier the hook refuses, red CI after the fix attempt, CI
-  that never starts, a merge refused because the head moved, a host action, a
-  refusal, a step this machine cannot verify, a branch of the step that is there
+  (four failed rounds, a verifier the hook refuses, an outside review that cannot be had,
+  red CI after the fix attempt, CI that never starts, a merge refused because the head moved,
+  a host action, a refusal, a step this machine cannot verify, a branch of the step that is there
   already and not merged, which is left as it is). It sets the step to `parked`, leaves
   its work on its branch, and moves on to the next step that does not depend on it. A step
   that [`step_ready`](#starting-without-a-person) holds back is not parked, and does not
@@ -578,6 +595,63 @@ The operator ran it on Claude Code 2.1.358, once on `claude-fable-5-2` and once 
 sections on the loop's own sending and on dark mode by message were added, so **it is to be run again before 0.5.0 is
 released,** with the model that will run the loop and more than once.
 
+## Waiting for an outside review
+
+With `review` set, a step merges only once a check of your repository is green for the exact
+commit that is merged. The rules the loop follows are in
+[`skills/step/REVIEW.md`](skills/step/REVIEW.md).
+
+```yaml
+review:
+  check: outside-review                    # the name of the check run or commit status
+  request_to: reviewer@example.invalid     # the review is asked for here
+  remind_after: 4h                         # a whole number and m, h or d
+```
+
+All three keys are needed, and `stops_to` with `stops_tool`
+([Stops and answers by message](#stops-and-answers-by-message)): the request goes out with the
+tool in `send`. If something is missing or `remind_after` has another form, the loop stops
+before the first step and names it. Where permission prompts are on, allow the plugin's
+`scripts/review.py` and `scripts/round-cap.sh`.
+
+**The wait.** After the push the loop waits for CI, however long it runs, and for your check.
+Every other check that fails is a red CI run, and no workflow at all within five minutes of the
+push stops the loop, as before. Once CI has passed, the step merges if your check is green. If
+it is not green five minutes after the push, the loop asks `request_to` for a review, waits
+`remind_after`, sends one reminder, and waits that long again. Then the review cannot be had:
+the loop stops and asks, or in [dark mode](#dark-mode) parks the step and leaves its pull
+request open. A request that the send tool does not confirm ends the same way. Nothing merges
+on an error. With `ci: none`, only your check is waited for.
+
+**What the reviewer does.** The request names the repository, the pull request, the commit and
+the check. To approve, the reviewer does whatever makes your check green: a message that says
+"approved" changes nothing. To fail the review, they send a message from exactly `request_to`
+that names the commit (or its first 12 characters) and says what is wrong. That is a failed
+round in the [round cap](#the-round-cap) and in `COUNT.jsonl`, the findings go to the
+implementer, a full verify round follows, and a further commit goes on the pull request. That
+commit needs its own approval, so the review is asked for again.
+
+**What your check has to do.** The loop believes it, so:
+
+- be green for the pull request's head commit only, never for an approval of an older commit;
+- report success when no review is needed: a skipped or neutral check is not green;
+- have the name in `check`. A misspelt name looks like a review that does not come.
+
+**A step that was parked for its review**, once you let it go on, goes back to the wait, and
+merges on green, if the integration branch has nothing that the step's branch lacks. If something was merged
+meanwhile, the step is taken up again as any parked step is: the integration branch is brought
+in, the step is planned and verified again, and a new review is asked for.
+
+## Two commits for each step
+
+With `split_commit: true`, a step is committed twice before the push: first all that the
+verifier passed, then only the step's row in the status table and its line in `COUNT.jsonl`.
+A further round on an open pull request adds the same pair. The merge is still a squash, so the
+two can be told apart on the pull request, not on the integration branch.
+
+What it does not prove: the loop makes both commits, so the split cannot show that the first is
+what the verifier passed.
+
 ## Upgrading and versions
 
 A fix to the loop is a new plugin version: `.claude-plugin/plugin.json`'s `version`
@@ -697,8 +771,10 @@ rules it read have been added to since, so it is to be run again.
 Not checked: how the agents follow 0.4.0's new instructions in a live run, and GitHub
 refusing a merge because the head moved. How a session picks up a step has not been tried
 live either, nor how the loop sends a stop, waits and takes an answer, or takes up a parked
-step, and no real messaging tool has been tried. No run that an agent started has been
-tried live, nor how the loop follows `step_ready`. No dark night by message has been tried
+step, and no real messaging tool has been tried. `scripts/review.py` has looked, read only, at
+real pull requests; no review has been asked for or awaited live, and no review check of a
+repository has been tried with it, nor how the loop follows `REVIEW.md`. No run that an
+agent started has been tried live, nor how the loop follows `step_ready`. No dark night by message has been tried
 live: how a session follows the new text, and whether a real messaging tool gives the time
 a message was sent.
 
@@ -721,6 +797,10 @@ a message was sent.
 - `bash tests/start.sh`: `scripts/start.py`, which checks that a run may be started by the
   agent and asks `step_ready`, on throwaway repositories with a local `origin`. The check's
   command is read from the skill. No model calls.
+- `bash tests/review.sh`: `scripts/review.py`, which says what the checks of a commit mean for
+  an outside review and waits for them, against a fake `gh`. The commands of
+  `skills/step/REVIEW.md` are read from that file and run on a throwaway repository. No model
+  calls.
 - `bash tests/dark.sh`: `scripts/dark.py`, which switches dark mode for a message, on
   throwaway repositories with a local `origin`. The commands for `on` and `off` are read
   from the skill. No model calls.

@@ -25,7 +25,8 @@ is a whole number, 0 or more. Times are UTC, written exactly as above.
   least one round of the verifier's.
 - `kind`: `full`; `lite` (the reduced verifier); `recheck` (a narrow recheck);
   `review` (a review from outside the loop, with its own verdict and findings, beside
-  the verifier's rounds and never in place of one).
+  the verifier's rounds and never in place of one). The loop writes only a review that
+  failed.
 - `verdict`: `PASS` or `FAIL`, the outcome of the round and not the verifier's word:
   a PASS with a changed or unknown fingerprint is a `FAIL` with one `rule` finding.
   A round that never finished (its verifier gave no verdict) is a `FAIL` with one
@@ -43,8 +44,8 @@ is a whole number, 0 or more. Times are UTC, written exactly as above.
 - `human_items`: everything that went to the operator for the step, including stops
   after the pull request is open (red CI, a host check).
 - `dark_items`: the choices the loop took for the step in dark mode.
-- `started`, `finished`: when the step began and ended. A fix after red CI updates the
-  line, its finish time included, in its own commit.
+- `started`, `finished`: when the step began and ended. A fix after red CI or a failed review
+  updates the line, its finish time included, in its own commit.
 - `tokens`: for each role, the output and cache-read tokens summed over its workers
   and rounds, as `count.py tokens` prints them; `null` when they cannot be read. Never
   the figure the runtime shows for a worker: that is a final context size, not spend.
@@ -68,8 +69,11 @@ is a whole number, 0 or more. Times are UTC, written exactly as above.
 | `publish` | something that would be published outward |
 | `other` | any other stop |
 
-The loop itself does not write these yet: the kind `review`, the reasons
-`review_unavailable` and `publish`, and `ext`. Do not write them; a stop that one
-of these reasons would fit is `other`.
+With `review` set, a stop after the step's last commit is in neither `stops` nor
+`human_items` of the line, but in the step's report, because a new commit would need a new
+approval.
+
+The loop itself does not write these yet: the reason `publish`, and `ext`. Do not write
+them; a stop that this reason would fit is `other`.
 
 Version 1 lines have no `v`, and their `rounds` is a number. They stay as they are.

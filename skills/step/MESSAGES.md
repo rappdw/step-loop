@@ -80,7 +80,7 @@ further answer to it does nothing, under a new id too.
 
 Wherever the skill says to stop or to ask the operator, do that at the terminal as always,
 and send it to `stops_to` too. Only you send and read messages, never a worker, and you
-send to no other address. `progress.py` is the script of "Keeping the record".
+send a stop to no other address. `progress.py` is the script of "Keeping the record".
 
 1. `stop <reason>` gives the id; without a record of the step, or with a damaged one,
    `stop <reason> --step <NN>`. A stop before a step has begun names the step the run was to
@@ -148,8 +148,9 @@ not asked again.
   after the step in progress. "For each step" says how to take it up.
 - A message from `stops_to` whose own words name an open stop, but which is unclear or asks
   for what is ruled out: one reply that says what is missing. Reply to nothing else but a
-  message about dark mode. A message that asks for a run is no answer and settles nothing;
-  whether the session's agent may start one is for the skill `agent-start` to say.
+  message about dark mode, or, with `review` set, one from `request_to` (`REVIEW.md`). A
+  message that asks for a run is no answer and settles nothing; whether the session's agent
+  may start one is for the skill `agent-start` to say.
 
 ## Routine questions
 

@@ -849,4 +849,207 @@ new; own_work; commit; must start 07 full; must at verify
 place "without a parking commit, built work that is committed is not built again" pr
 must at passed; place "nor at passed" pr
 
+
+# ---- 16. an outside review ----
+hasnt() { case $2 in *"$3"*) bad "$1 ('$3' in: $2)" ;; *) pass "$1" ;; esac; }
+# refused_why <label> <reason> <stdin> <args...>: refused, for that reason
+refused_why() {
+  local label="$1" reason="$2"; shift 2
+  refused_in "$label" "$@"
+  has "$label: the reason" "$err" "$reason"
+}
+atpr() { passing; books; commit; must at pr; }
+TIME='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+entry() { field '[r["review"][k] for k in ("commit","asked","reminded")] if "review" in r else None'; }
+
+started; same "start writes no entry" "$(field '"review" in r')" False
+atpr; refused_why "reminded before anything was asked" "no review was asked for" "" review reminded
+kept_fields="$(field '[r["head"], r["tree"], r["at"], r["rounds"]]')"
+must review asked; asked="$out"
+grep -qE "$TIME" <<< "$asked" && pass "review asked prints the time" || bad "review asked printed: $asked"
+same "review asked notes the commit and the time" "$(entry)" "['$(git rev-parse HEAD)', '$asked', None]"
+p resume; has "resume prints the entry" "$out" "\"asked\": \"$asked\""
+place "and the place stays pr" pr
+edit_record $P 'r["review"]["asked"] = "2026-01-01T00:00:00Z"'
+must review reminded; reminded="$out"
+grep -qE "$TIME" <<< "$reminded" && pass "review reminded prints the time" || bad "reminded printed: $reminded"
+same "review reminded notes it and keeps the rest" "$(entry)" \
+  "['$(git rev-parse HEAD)', '2026-01-01T00:00:00Z', '$reminded']"
+p resume; has "resume prints the reminder" "$out" "\"reminded\": \"$reminded\""
+same "neither changes head, tree, stage or rounds" "$(field '[r["head"], r["tree"], r["at"], r["rounds"]]')" "$kept_fields"
+must review asked; same "asked again starts over" "$(field 'r["review"]["reminded"]')" None
+must at pr; same "the entry stays where HEAD is the same" "$(field '"review" in r')" True
+commit "a further commit"; must at pr
+same "the entry goes with a new commit" "$(entry)" None
+
+for what in asked reminded failed; do
+  atpr; must review asked; must at passed
+  refused_why "review $what off pr" "the record is not at pr" "f" review $what
+  atpr; must review asked; git checkout -q build
+  refused_why "review $what from another branch" "is not checked out" "f" review $what
+  atpr; must review asked; commit "moved on"
+  refused_why "review $what where HEAD moved" "HEAD is not the recorded commit" "f" review $what
+done
+atpr
+for words in "review" "review approved" "review asked x" "round review"; do
+  before="$(file)"; say f $words; same "usage: $words" "$status $(file)" "2 $before"
+done
+
+atpr; refused_why "a failed review needs findings" "no findings" "" review failed
+refused_why "white space is no findings" "no findings" "
+ " review failed
+must review asked
+findings='1. `src.txt` costs $5 and $(HOME)
+2. a "quoted" word'
+must_say "$findings" review failed
+same "a failed review prints nothing" "$out" ""
+same "it adds a review round, at build, without the entry" \
+  "$(field '[r["at"], r["rounds"][-1]["kind"], r["rounds"][-1]["verdict"], r["rounds"][-1]["tree"], "review" in r, len(r["rounds"])]')" \
+  "['build', 'review', 'FAIL', '$(git rev-parse 'HEAD^{tree}')', False, 2]"
+same "with the findings whole" "$(field 'r["rounds"][-1]["blocking"]')" "$findings"
+place "after a failed review: build" build
+has "resume prints the findings" "$out" "a \\\"quoted\\\" word"
+refused_why "a second failed" "the record is not at pr" "again" review failed
+for kind in recheck lite; do
+  refused_why "a $kind after a failed review" "after a failed review is a full one" "" round $kind
+done
+must at verify; place "nothing changed since a failed review, at verify" verify
+why "and that is the reason" "nothing changed since a failed review"
+must at passed; place "nothing changed since a failed review, at passed" verify
+must round full; must verdict PASS
+place "nothing changed since a failed review, after the full round" verify
+git checkout -q build; place "and so from another branch" verify
+git checkout -q step-07-export
+work; must at verify; place "with a fix in the tree: verify" verify
+why "as uncommitted work" "not committed"
+commit; must at pr; place "the fix committed" pr
+must at verify; place "a commit after the failed review: nothing to verify" pr
+atpr; must_say f review failed; echo more >> steps/07-export.md; must at verify
+p resume; hasnt "a changed tree is no 'nothing changed'" "$out" "nothing changed since a failed review"
+atpr; must at build; must at verify
+place "without a failed review nothing is verified again" pr
+atpr; edit_record $P 'r["rounds"] = []'
+must_say f review failed; same "a step without a round" "$(field '[x["kind"] for x in r["rounds"]]')" "['review']"
+must round full; same "and a full one follows" "$(field '[x["kind"] for x in r["rounds"]]')" "['review', 'full']"
+failed; commit; must at pr
+refused_why "a failed review after a failed round" "the last round is not a PASS" "f" review failed
+
+# Damaged forms of the entry and of a review round.
+atpr; must_say f review failed; must round full; cp $P "$T/rev.json"
+place "the record that the next ones are made from" verify
+bad_review() { # bad_review <label> <python that changes the record r>
+  edit_record "$T/rev.json" "$2"; place "damaged: $1" ask; why "damaged is the reason: $1" "damaged"
+}
+E='r["review"] = {"commit": r["head"], "asked": "2026-01-01T00:00:00Z", "reminded": None}'
+edit_record "$T/rev.json" "$E"; place "an entry in its right form" verify
+bad_review "an entry that is no object" 'r["review"] = "asked"'
+bad_review "an entry that is null" 'r["review"] = None'
+bad_review "an entry without a key" "$E; del r['review']['reminded']"
+bad_review "an entry with a key too many" "$E; r['review']['extra'] = 1"
+bad_review "an entry without a commit id" "$E; r['review']['commit'] = 'HEAD'"
+bad_review "an entry asked at no time" "$E; r['review']['asked'] = None"
+bad_review "an entry reminded at no time" "$E; r['review']['reminded'] = 'later'"
+bad_review "a review that passed" 'r["rounds"][1].update(verdict="PASS", blocking=None)'
+bad_review "a review without a verdict" 'r["rounds"][1].update(verdict=None, blocking=None)'
+bad_review "a review after a FAIL" 'r["rounds"][0].update(verdict="FAIL", blocking="x")'
+bad_review "a review after a review" 'r["rounds"].insert(2, dict(r["rounds"][1]))'
+bad_review "a recheck after a failed review" 'r["rounds"][2]["kind"] = "recheck"'
+bad_review "a lite round after a failed review" 'r["rounds"][2]["kind"] = "lite"'
+bad_review "an unknown kind" 'r["rounds"][1]["kind"] = "outside"'
+
+# The new commands leave git alone, and the hook's files too.
+atpr; mkdir -p .git/step-loop; echo x > .git/step-loop/rounds; echo y > .git/step-loop/reviews
+h="$(cat .git/step-loop/*; ls -A .git/step-loop)"
+quiet "" review asked
+quiet "" review reminded
+quiet "a finding" review failed
+same "the review commands leave the hook's files alone" "$(cat .git/step-loop/*; ls -A .git/step-loop)" "$h"
+
+# ---- 17. two commits for a step ----
+split() { # a fresh repository with split_commit: true, or with the value given
+  new; git checkout -q build
+  printf -- '---\nintegration_branch: build\nsplit_commit: %s\n---\n' "${1-true}" > STEP-LOOP.md
+  git commit -qam settings; git checkout -q step-07-export; git merge -q --ff-only build
+}
+spassed() { split "$@"; must start 07 full; plan; must at build; work; must at verify; must round full; must verdict PASS; }
+second() { commit "step 07: status and count"; }
+firsted() { spassed "$@"; commit; }
+paired() { firsted "$@"; books; second; }
+
+spassed; place "split: nothing committed" verify
+firsted; place "split: the first of two commits" count
+git checkout -q build; place "split: the first of two, from build" count
+firsted; books; place "split: one commit, the row and line written" count
+firsted; echo done >> PLAN.md; place "split: one commit, only PLAN.md changed" count
+firsted; echo x >> src.txt; place "split: one commit, then a source change" ask
+firsted; echo x > u; place "split: one commit, then an untracked file" ask
+spassed; echo "- mutation" >> steps/07-export.md; echo other >> PLAN.md; commit
+place "split: a mutation list and PLAN.md in the first commit" count
+paired; place "split: the pair" pr
+git checkout -q build; place "split: the pair, from build" pr
+git checkout -q step-07-export; must at pr; place "split: the pair, recorded as committed" pr
+firsted; echo done >> PLAN.md; second; place "split: a second commit with PLAN.md alone" pr
+firsted; echo '{}' >> COUNT.jsonl; second; place "split: a second commit with COUNT.jsonl alone" pr
+paired; git checkout -q build; echo x > u; place "split: the pair, an untracked file elsewhere" ask
+paired; books; place "split: the pair, then the books changed" ask
+firsted; books; echo x >> src.txt; second; place "split: a second commit with a source file" ask
+firsted; books; echo x >> steps/07-export.md; second; place "split: a second commit with a plan file" ask
+firsted; second; place "split: an empty second commit" ask
+paired; commit; place "split: a third commit" ask
+paired; books; commit; place "split: a third commit with the books" ask
+firsted; books; commit "step 07: parked: a host action"; place "split: a parking commit as the second" ask
+spassed; commit "step 07: parked: a host action"; books; second; place "split: a parking commit as the first" ask
+spassed; commit "step 07: parked: a host action"; place "split: a parking commit alone" ask
+spassed; echo x >> src.txt; commit; books; second; place "split: a first commit that is not what passed" ask
+spassed; echo x >> src.txt; commit; place "split: one commit that is not what passed" ask
+spassed; git commit -q --allow-empty -m "step 07: before"; commit; books; second
+place "split: a commit before the pair" ask
+merge_tip() { # merge_tip: HEAD becomes a merge commit with the same tree and first parent
+  local o t; t="$(git rev-parse 'HEAD^{tree}')"; o="$(git commit-tree -m other "$t")"
+  git reset -q "$(git commit-tree -p 'HEAD^' -p "$o" -m "step 07: merged" "$t")"
+}
+paired; merge_tip; place "split: a merge commit as the second" ask
+firsted; merge_tip; place "split: a merge commit as the only one" ask
+firsted; merge_tip; books; second; place "split: a merge commit as the first" ask
+# A second pair, after a failed review.
+paired; must at pr; must_say "f" review failed; work; must at verify; must round full; must verdict PASS
+place "split: the fix, not committed" verify
+commit; place "split: the first of the second pair" count
+books; second; place "split: the second pair" pr
+git checkout -q build; place "split: the second pair, from build" pr
+paired; must at pr; must_say "f" review failed; must at verify
+place "split: nothing changed since a failed review" verify
+why "split: and that is the reason" "nothing changed since a failed review"
+paired; commit; git checkout -q build; place "split: a third commit, from build" ask
+firsted; books; echo x >> src.txt; second; git checkout -q build
+place "split: a second commit with a source file, from build" ask
+spassed; git checkout -q build; echo x >> src.txt; place "split: a change on build before the first commit" ask
+# A parked step taken up again: its work is under a parking commit, and only the plan changed since.
+taken_up() { # taken_up <1 to bring in the integration branch>: parked, taken up, passed
+  split; plan; work; commit "step 07: parked: four failed rounds"
+  if [ "$1" = 1 ]; then
+    git checkout -q build; echo other > other.txt; commit "step 08: Other"; git checkout -q step-07-export
+    git merge -q --no-ff -m "step 07: parked: build brought in" build
+  fi
+  must start 07 full; echo "revised" >> steps/07-export.md
+  must at build; must at verify; must round full; must verdict PASS
+}
+for brought in 1 0; do
+  taken_up $brought; place "split: parked and taken up, not committed ($brought)" verify
+  commit; place "split: parked and taken up, the first commit ($brought)" count
+  books; second; place "split: parked and taken up, the pair ($brought)" pr
+  git checkout -q build; place "split: parked and taken up, the pair from build ($brought)" pr
+done
+# A round without built work, after a failed review: nothing for the script to go by.
+nothing_built() { paired; must at pr; must_say "f" review failed; must at verify; must round full; must verdict PASS; }
+nothing_built; books; commit; place "split: a PASS without built work, then the books committed" ask
+nothing_built; echo "- mutation" >> steps/07-export.md; commit; books; second
+place "split: a PASS without built work, then a pair" ask
+# Without the setting two commits are one too many, and one is enough.
+for value in false "" '"yes"'; do
+  paired "$value"; place "two commits, setting off ('$value')" ask
+  firsted "$value"; place "one commit, setting off ('$value')" pr
+done
+passing; commit; books; second; place "two commits, setting off (no key)" ask
+
 [ "$fails" -eq 0 ] && echo "progress: all passed" || { echo "progress: $fails failed"; exit 1; }

@@ -5,10 +5,12 @@
 #   round-cap.sh approve <n> <words>    record the operator's go for <n> more rounds
 #   round-cap.sh approve <n> <words> --stop <id> --message <id> [--turn <id>]
 #                                       the same for a go that came by message; settles the stop
+#   round-cap.sh review <commit>        count a failed outside review of the step branch's newest commit
 #
 # It counts dispatches of step-loop:verifier per step branch, in the git directory, so
 # nothing appears in the working tree. The loop commits only after a PASS (or to park a
-# step), so a round failed if no commit followed it before the next one.
+# step), so a round failed if no commit followed it before the next one. A failed outside
+# review follows the commit, so it is noted on its own and each reviewed commit adds one.
 # Any other agent, and any branch not named step-*, passes straight through.
 #
 # If this script cannot be parsed, bash exits 2 and every agent is refused: keep the part
@@ -36,13 +38,18 @@ if [ $# -eq 0 ]; then
   shopt -s nocasematch
   [[ $name == steploop:verifier ]] || exit 0
   shopt -u nocasematch
+elif [ "$1" = review ] && [ $# -eq 2 ]; then
+  :
 elif [ "$1" != approve ] || { [ $# -gt 3 ] && [ "$4" != --stop ]; }; then
   die "usage: round-cap.sh (hook input on stdin), or round-cap.sh approve <n> '<the operator's words>'" \
-    "[--stop <id> --message <id> [--turn <id>]]"
+    "[--stop <id> --message <id> [--turn <id>]], or round-cap.sh review <commit>"
 fi
 
 # From here on, fail closed.
 by_message=""
+if [ "${1:-}" = review ]; then
+  [[ $2 =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "review needs the full id of the commit, nothing recorded"
+fi
 if [ $# -gt 3 ]; then
   by_message=yes
   [ "${6:-}" = --message ] && [ $# -ge 7 ] ||
@@ -78,7 +85,7 @@ if [ -z "$by_message" ]; then
   esac
 fi
 
-if [ $# -gt 0 ]; then
+if [ "${1:-}" = approve ]; then
   log=""
   if [ -e STEP-LOOP.md ] || [ -L STEP-LOOP.md ]; then
     [ -f STEP-LOOP.md ] && [ -r STEP-LOOP.md ] || die "cannot read STEP-LOOP.md, nothing recorded"
@@ -111,7 +118,8 @@ dir=$gitdir/step-loop
 mkdir -p "$dir" 2>/dev/null || die "cannot write $dir"
 rounds=$dir/rounds
 approvals=$dir/approvals
-for f in "$rounds" "$approvals"; do
+reviews=$dir/reviews
+for f in "$rounds" "$approvals" "$reviews"; do
   if [ -e "$f" ] || [ -L "$f" ]; then
     [ -f "$f" ] && [ -r "$f" ] || die "$f is not a readable file. The operator has to look at it."
   fi
@@ -152,6 +160,16 @@ if [ -e "$rounds" ]; then
   done < "$rounds" || die "cannot read $rounds"
   if [ "$now" = "$prev" ]; then failed=$((failed + 1)); fi
 fi
+# Failed outside reviews: each commit once, however often it is in the file.
+seen=" " reviews_open=""
+if [ -e "$reviews" ]; then
+  while IFS= read -r line || { [ -n "$line" ] && reviews_open=$'\n'; }; do
+    [[ $line =~ $round_row ]] || die "$reviews holds a line it should not. The operator has to look at it."
+    if [ "${BASH_REMATCH[1]}" = "$branch" ] && [[ $seen != *" ${BASH_REMATCH[2]} "* ]]; then
+      seen="$seen${BASH_REMATCH[2]} " failed=$((failed + 1))
+    fi
+  done < "$reviews" || die "cannot read $reviews"
+fi
 limit=$CAP approvals_open=""
 if [ -e "$approvals" ]; then
   while IFS= read -r line || { [ -n "$line" ] && approvals_open=$'\n'; }; do
@@ -167,6 +185,18 @@ if [ $# -eq 0 ]; then
     "Only the operator can allow more rounds."
   { printf '%s%s\t%s\n' "$rounds_open" "$branch" "$now" >> "$rounds"; } 2>/dev/null ||
     die "cannot write $rounds, so this round cannot be counted"
+elif [ "$1" = review ]; then
+  before=""
+  if [[ $seen == *" $2 "* ]]; then
+    before=", counted before"
+  else
+    [ "$2" = "$now" ] ||
+      die "$2 is not the newest commit of $branch (parking commits aside), which is $now: nothing recorded"
+    { printf '%s%s\t%s\n' "$reviews_open" "$branch" "$2" >> "$reviews"; } 2>/dev/null ||
+      die "cannot write $reviews, nothing recorded"
+    failed=$((failed + 1))
+  fi
+  echo "step-loop round cap: $branch: failed review of $2$before; $failed failed rounds, the limit is $limit"
 else
   # Without this a repeated command would add up to more than the operator said.
   [ "$failed" -ge "$limit" ] ||

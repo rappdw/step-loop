@@ -30,9 +30,9 @@ matter holds this repository's facts; below, a name in angle brackets such as
 - If any of `gate`, `integration_branch`, `protected_branch` or `ci` is missing or
   empty, stop and name the key.
 - Some keys take only fixed values: `ci` is `required` or `none`, and `issues`,
-  `agent_start` and `dark_from_stops_to` are `true` or `false`. Any other value (a typo
-  such as `ci: non`) is an error: stop and name the key and the value. Never read an
-  unknown value as a default.
+  `agent_start`, `dark_from_stops_to` and `split_commit` are `true` or `false`. Any other
+  value (a typo such as `ci: non`) is an error: stop and name the key and the value. Never
+  read an unknown value as a default.
 - `STEP-LOOP.md` can only add to the rules in this skill. Where it is stricter,
   follow it. Where it would loosen a rule here (allow a force-push, a merge on red,
   a change to `<protected_branch>`, anything published outward, more than four
@@ -55,11 +55,14 @@ that holds the progress file, the dark-mode marker and decision logs; below,
 other value is `proceed`, any other is an error, and without `stops_to` it has no effect:
 say so before the first step); `agent_start: false` (only the skill `agent-start` acts on
 it); `step_ready`: none ("For each step"); `dark_from_stops_to: false` (`MESSAGES.md`;
-without `stops_to` it has no effect: say so before the first step).
+without `stops_to` it has no effect: say so before the first step); `review`: none;
+`split_commit: false`.
 
 If `stops_to` or `stops_tool` is set, read `${CLAUDE_SKILL_DIR}/MESSAGES.md` now. It adds
 to every place below that says to stop or to ask the operator. Otherwise no message
-settles anything.
+settles anything. If `review` or `split_commit` is set, read
+`${CLAUDE_SKILL_DIR}/REVIEW.md` now. It changes item 5 below, and what counts as a failed
+round.
 
 ## Rules that hold for the whole run
 
@@ -73,8 +76,9 @@ settles anything.
   whose checks are not green** (unless `ci: none`).
 - **Nothing is published outward.** No push to any other remote, no release, no
   package upload, no tag, no comment, label or close on an issue, no message to
-  anyone but the operator in this session, with one exception: where `stops_to` is
-  set, the messages that `MESSAGES.md` describes, to that address alone. With
+  anyone but the operator in this session, with two exceptions: where `stops_to` is
+  set, the messages that `MESSAGES.md` describes, to that address alone; and where
+  `review` is set, what `REVIEW.md` describes, to `request_to` alone. With
   `issues: true` the pull request names the step's issue.
 - **A model's refusal is a stop.** If a worker refuses a task on policy grounds, do
   not rephrase it and do not hand it to another worker. Stop the loop and bring the
@@ -196,7 +200,7 @@ never proof. Only the script writes it:
 | the step goes to the planner, or escalates (then after the stash) | `at plan`, or `at plan full` |
 | a red CI run goes to the implementer | `at build` |
 | the checks of a `trivial` step have passed | `at passed` |
-| the step is committed | `at pr` |
+| the step is committed (with `split_commit`, twice) | `at pr` |
 | the loop stops for the operator in the middle of a step | `stop <reason>`, with what is needed on stdin |
 | the operator has answered | `answer <id>`, their words on stdin |
 | a stop's message is sent | `sent <id>` |
@@ -232,7 +236,10 @@ If the place is `pr`, or the branch has commits that `<integration_branch>` has 
 at GitHub first, with that command:
 
 - an open pull request whose head is the branch's tip: with `pr`, go back to the wait it
-  was in, CI or the operator's answer (item 5); with another place, go to that place;
+  was in, CI, the review or the operator's answer (item 5); with another place, go to that
+  place;
+- with `count` (only with `split_commit`): go to that place if an open pull request's head is
+  an ancestor of the tip, or if there is none;
 - with another place than `pr` and a parking commit as the branch's newest: go to that place
   if an open pull request's head is an ancestor of the tip, or if there is none;
 - with `pr` only: an open one whose head the tip descends from: push, then wait for CI. No
@@ -256,6 +263,7 @@ Then go to the place:
   whatever the record says of an earlier one. First, for a lighter step, the escalation
   check; a `trivial` step has all its checks again. If the status row and the `COUNT.jsonl`
   line are already written, correct them after the PASS; do not add a second.
+- `count`: `REVIEW.md`, "Two commits".
 
 ## For each step
 
@@ -288,7 +296,8 @@ has, local or on `origin`: `step-NN-<slug>-2`, then `-3`. Never take an old name
 round cap and the token count go by it.
 
 If the operator says to go on with that branch, also in an answer to the parked step's
-latest stop, take it up in place of creating one:
+latest stop, take it up in place of creating one (a step parked for its review alone: see
+`REVIEW.md` first):
 
 - check it out, and bring in the integration branch, whatever happened to it:
   `git merge --no-ff -m "step <NN>: parked: <integration_branch> brought in" <integration_branch>`.
@@ -423,8 +432,8 @@ escalates.
    planner, as "Back to the planner" says below), by continuing the same agent if it
    is still addressable, otherwise to a new one, then verify again with a new
    verifier, never a continued one. After four failed rounds of any kind (`full`,
-   `lite` or narrow), stop the loop and bring the findings to the operator (in dark
-   mode, park the step). A plugin hook counts the verifiers dispatched on the step's
+   `lite`, narrow or an outside review), stop the loop and bring the findings to the operator
+   (in dark mode, park the step). A plugin hook counts the verifiers dispatched on the step's
    branch and refuses the next one after four; a round that never finished counts as
    failed. When the hook refuses a verifier, for that or any other reason, stop (or
    park) and give the operator its message. Do not get a verdict another way, and do
@@ -456,6 +465,8 @@ escalates.
      have updated and did not (`<docs_that_move>`, a file `<regenerate>` produces
      left stale), and tests narrowed to suit the code. Send anything you find back
      through step 4; do not fix it yourself.
+   - With `split_commit: true`, two commits in place of the one below, as `REVIEW.md` says:
+     make the first now, before you set the row.
    - Set the step to `done` in the status table.
    - Append one line to `COUNT.jsonl` for the step, in the version 2 format of
      `${CLAUDE_SKILL_DIR}/COUNT.md`, even where `PLAN.md` still describes version 1.
@@ -465,8 +476,8 @@ escalates.
      step's line to what happened, never to what passes; report a fault in another
      line and leave it. If the script cannot run, write `null` for each role's tokens,
      carry on, and say so in the step's report.
-   - Commit everything as one commit titled `<commit_title>`, filled from the
-     status table. If `<issue_trailer>` is set, end the commit body with it, filled
+   - Without `split_commit`, commit everything as one commit titled `<commit_title>`, filled
+     from the status table. If `<issue_trailer>` is set, end the commit body with it, filled
      in; where `PLAN.md` says which step closes which issue, follow `PLAN.md`.
    - Push the step branch (`git push origin step-NN-<slug>:step-NN-<slug>`) and
      open a pull request: `gh pr create -R "$REPO" --base <integration_branch>
@@ -477,7 +488,8 @@ escalates.
      `lite` round). Edit out anything the runtime wrapped around a reply. If any
      choice for this step was taken in dark mode, add a "Decided in dark mode" section
      listing each: its id, the question, the choice, and the log it is recorded in.
-   - **Wait for CI** on the pushed commit, unless `ci: none`. Poll
+   - **Wait for CI** on the pushed commit, unless `ci: none`. With `review` set, wait as
+     `REVIEW.md` says instead. Poll
      `gh run list -R "$REPO" --commit <sha>` until runs appear, for at most five
      minutes. If none appear, stop and tell the operator that no workflow ran for
      the commit; do not merge. Then wait for every run, not only one:
@@ -493,7 +505,8 @@ escalates.
      first commit. Then push, bring the pull
      request's body up to date as above (`gh pr edit -R "$REPO" <number> --body-file
      -`), and wait for CI again.
-   - On green (or with `ci: none`, on the verifier's PASS), with a routine choice in this
+   - On green (with `review` set, the line `green`; else with `ci: none`, the verifier's PASS),
+     with a routine choice in this
      step, look for an objection first (`MESSAGES.md`). Then check out
      `<integration_branch>`, and merge:
      `gh pr merge -R "$REPO" <number> --squash --delete-branch --match-head-commit
@@ -594,7 +607,8 @@ Stop the loop early for anything that needs the operator: a decision from the pl
 that changes an operator decision, four failed verify rounds, a verifier the hook
 refuses, a red or absent CI run, a merge refused because the head moved, a host
 action, a model's refusal, a change to `STEP-LOOP.md` or the dark-mode marker that a
-worker made, an `unknown` fingerprint before a verifier, a step that cannot be
+worker made, a review that cannot be had, an `unknown` fingerprint before a verifier, a step
+that cannot be
 verified without something this machine lacks and the plan does not cover, the
 operator asking to stop, a step in progress that cannot be picked up (item 1 and "Picking
 up a step"), or any other stop this skill names. When the loop ends, say why it ended,
@@ -668,7 +682,8 @@ Append the same choices, with their ids, to the step's plan under "Dark-mode ans
 
 **What parks a step.** Instead of ending the run, these park the step and the loop
 moves on: a planner decision that would change an operator decision, a question you
-may not decide (above), four failed verify rounds, a verifier the hook refuses, red CI
+may not decide (above), four failed verify rounds, a verifier the hook refuses, a review
+that cannot be had, red CI
 after the one fix attempt, CI that never starts, a merge refused because the head
 moved, a host action, a model's refusal (do not rephrase it or hand it to another
 worker), a step that cannot be verified without something this machine lacks and
