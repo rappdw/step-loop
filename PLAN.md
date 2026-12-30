@@ -29,6 +29,7 @@ is off by default, and the terminal always works.
 | 10 | Dark mode by message | 08 | | done |
 | 11 | Waiting for an outside review | 08 | | done |
 | 12 | Init, upgrade notes and version 0.5.0 | 09, 10, 11 | | done |
+| 12a | A message when a run ends | 12 | | todo |
 
 Steps 01 to 05 built 0.4.0. Their briefs are in this file at the tag `v0.4.0`, and
 their plans are in `steps/`.
@@ -38,9 +39,10 @@ verifier checks) or `trivial` (documentation only; no verifier). A lighter step
 that turns out bigger moves to `full` by itself; only the operator sets a lighter
 tier, though the loop may suggest one when they are present.
 
-Status is `todo`, `done`, or `parked` (set in dark mode when a step needs the
-operator; the operator sets it back to `todo`). A step inserted later takes a letter
-suffix (`07a`) so existing numbers never move. Only the operator adds a row.
+Status is `todo`, `done`, or `parked` (the step needs the operator: set in dark mode, or
+when they answer a stop with "park"; they set it back to `todo`, or answer its stop by
+message). A step inserted later takes a letter suffix (`07a`) so existing numbers never
+move. Only the operator adds a row, or approves one that the loop drafted.
 
 ## Decisions
 
@@ -77,6 +79,7 @@ outside dark mode until the operator reviews it (`/step-loop:dark off`).
 | D22 | The operator names the tool that sends messages, in `STEP-LOOP.md`. A message counts as sent only when the tool says so; if it does not, the loop says so and waits at the terminal. | DECIDED 2026-12-28 |
 | D23 | An optional setting puts the verifier's report in the pull request word for word. | DECIDED 2026-12-28 |
 | D24 | Where `stops_tool.read` names a tool, an answer's sender and text are what that tool gives; a message delivered as a turn only says that something arrived. With `read: []` the turn's display name is all there is, and the README says how much weaker that is. The ids of both the turn and the read message are recorded where there are two. An answer to a stop that is already settled does nothing. | DECIDED 2026-12-28 |
+| D25 | With `stops_to` set, a run that ends without a stop sends one message to that address: why it ended, what was merged, what is parked with its open stops, and what is held back with its reason. It has no id and settles nothing. If the tool does not say that it was sent, the loop says so at the terminal and does not wait. | DECIDED 2026-12-30 |
 
 ## The count
 
@@ -325,3 +328,35 @@ the operator to release.
   before release, the trial from step 06 included.
 - *(reading)* The README, the skills and the agents agree with each other and with every
   decision above.
+
+## Step 12a: A message when a run ends
+
+**Goal.** An operator who is away can tell a run that has ended from one that still works,
+and sees what it needs next.
+
+As built, a run that ends without a stop is reported in the session alone. The loop does not
+poll, so from then on nothing happens until somebody asks for the next run.
+
+**Build.** `skills/step/MESSAGES.md`, `skills/step/SKILL.md` ("When to stop" and whatever
+else says that nothing is sent), `skills/agent-dark/SKILL.md` if it needs it,
+`skills/init/SKILL.md` (what `stops_to` allows) and `README.md`. Also `tests/answer.sh` and
+its fakes, for the last criterion but one.
+
+**Acceptance.**
+- *(reading)* D25 is stated once, in `MESSAGES.md`, with the form of the message. It is sent
+  at every end without a stop: the one step of `--one` is merged or parked, a step that was
+  named is held back, no step is left, every one is held back, or dark mode's limits are
+  reached.
+- *(reading)* An end that is a stop sends the stop alone. A step's stop that was sent before
+  is named by its id and not sent again.
+- *(reading)* The message itself asks for nothing. An answer that names a stop listed in it
+  counts for that stop under the rules there are; any other settles nothing, and a request
+  for a run gets no more right than elsewhere.
+- *(reading)* Without `stops_to` nothing is sent, and the report in the session stays as it is.
+- *(reading)* No text in `skills/`, `agents/` or `README.md` still says that such an end is
+  silent, the worked example included.
+- `tests/answer.sh` turns red if the fake model's mode `marks` stops writing bold and code.
+- *(reading)* "What has been checked" in the README names a narrow recheck that fails among
+  what steps 06 to 11 never reached, gives pull request 26 as the source for step 11's second
+  commit, and lists this message among what was not tried live. The trial of answers is still
+  listed as to be run again.
