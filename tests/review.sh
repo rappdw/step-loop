@@ -410,9 +410,14 @@ fresh; checks "$CI"; real 1m --since "$(ago 58)"
 same "real clock: a wait that is about to end does end" "$status $first" "1 review"
 
 # ---- 4. the commands of REVIEW.md, as written ----
-# form <first line pattern> <last line pattern>: that block of the file, without its indent
-form() { awk -v a="$1" -v b="$2" '!on && $0 ~ a { on=1; match($0, /^ */); cut=RLENGTH }
-                                  on { print substr($0, cut+1) } on && $0 ~ b { exit }' "$skill"; }
+# form <text in the first line> <last line pattern> <file>: that block of the file, without its
+# indent. The text is looked for as it is, and the pattern takes no backslash: awks differ in what
+# they make of one in a -v value.
+form() {
+  awk -v a="$1" -v b="$2" '!on && index($0, a) { on=1; match($0, /^ */); cut=RLENGTH }
+                           on { print substr($0, cut+1) } on && $0 ~ b { exit }' "$skill" > "$3"
+  [ -s "$3" ] || bad "set-up: no block of REVIEW.md begins at a line with: $1"
+}
 # fill <file> <old> <new> [<old> <new>...]
 fill() { python3 -c 'import sys
 text = open(sys.argv[1]).read()
@@ -426,7 +431,7 @@ a second line; touch ran3'
 
 name="Outside review's \$(touch ran4) \`touch ran5\`"
 escaped="$(printf '%s' "$name" | sed "s/'/'\\\\''/g")"
-form 'python3 "\$\{CLAUDE_PLUGIN_ROOT\}/scripts/review.py"' '.' > "$T/cmd"
+form 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/review.py"' '.' "$T/cmd"
 fill "$T/cmd" "<number>" 7 "<sha>" $C "<review.check>" "$escaped" "<wait>" 5m "<time>" "$(ago 0)"
 fresh; python3 -c 'import json,sys
 print(json.dumps([{"name": sys.argv[1], "workflow": "R", "bucket": "pass", "state": "SUCCESS", "link": "l",
@@ -450,7 +455,7 @@ step() { # a fresh repository with split_commit, a passed round and the first co
 books() { echo done >> PLAN.md; echo '{"step":"07"}' >> COUNT.jsonl; }
 resume() { python3 "$progress" resume | head -n 1; }
 
-form 'git add PLAN.md COUNT.jsonl && git commit' '.' > "$T/commit"
+form 'git add PLAN.md COUNT.jsonl && git commit' '.' "$T/commit"
 fill "$T/commit" "<NN>" 07
 step; books; run 20 bash "$T/commit"
 same "the commit command of REVIEW.md works" "$status $(git log -1 --format=%s)" "0 step 07: status and count"
@@ -461,7 +466,7 @@ same "another file stays out" "$(git show --name-only --format= HEAD | tr '\n' '
 same "and is still changed" "$(git status --porcelain | tr '\n' ' ')" " M src.txt ?? other.txt "
 
 step; books; run 20 bash "$T/commit"; python3 "$progress" at pr
-form 'round-cap.sh" review <sha>' '^ *FINDINGS$' > "$T/fail"
+form 'round-cap.sh" review <sha>' '^ *FINDINGS$' "$T/fail"
 printf 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/round-cap.sh%s\n' "$(sed -n '1s/.*round-cap\.sh//p' "$T/fail")" > "$T/cmd"
 sed -n '2,$p' "$T/fail" >> "$T/cmd"
 fill "$T/cmd" "<sha>" "$(git rev-parse HEAD)" "<the findings, in the reviewer's words>" "$words"

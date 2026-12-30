@@ -573,6 +573,10 @@ The rest is instruction text and is read.
     CI and a failed review, since a parked step's round is checked like any other.
   - `COUNT.md`: the sentence on a stop after the last commit holds with `review` set, and names `human_items` too. README: a failing message
     needs no word `failed`, as "What counts" has it.
+- **After the red CI run:** on GitHub's Ubuntu, where `awk` is gawk, `tests/review.sh` failed. `form()` gave awk its patterns with `-v`,
+  where gawk takes the backslash out of `\$`, `\{` and `\}`, so the wait command of `REVIEW.md` was not found (mawk keeps them). The text of a
+  block's first line is now looked for as it is (`index`), the last line's pattern takes no backslash, and a block that is not found is a
+  failure of its own. Only the test changed. Shown with a stand-in `awk` that treats `-v` values as gawk does, not with gawk itself.
 
 ## 10. Out of scope
 
