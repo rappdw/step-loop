@@ -29,7 +29,7 @@ is off by default, and the terminal always works.
 | 10 | Dark mode by message | 08 | | done |
 | 11 | Waiting for an outside review | 08 | | done |
 | 12 | Init, upgrade notes and version 0.5.0 | 09, 10, 11 | | done |
-| 12a | A message when a run ends | 12 | | todo |
+| 12a | A message when a run ends | 12 | | done |
 
 Steps 01 to 05 built 0.4.0. Their briefs are in this file at the tag `v0.4.0`, and
 their plans are in `steps/`.

@@ -220,7 +220,7 @@ with the exact command.
 
 | Key | What it allows | Needs |
 |---|---|---|
-| `stops_to`, `stops_tool` | each stop also goes to this address, and an answer from it that names the stop settles it like one at the terminal. In `read` name only a tool that gives a sender which the delivery system sets; `[]` takes the display name of a turn, which any session that can send one may choose | each other |
+| `stops_to`, `stops_tool` | each stop also goes to this address, and so does word that a run has ended without one; an answer from it that names a stop settles that stop like one at the terminal. In `read` name only a tool that gives a sender which the delivery system sets; `[]` takes the display name of a turn, which any session that can send one may choose | each other |
 | `routine_questions: proceed` | the loop takes the recommended option on a routine question of the planner's, sends word of it and goes on | `stops_to` |
 | `dark_from_stops_to: true` | a message from `stops_to` switches dark mode on and off and reviews its choices | `stops_to` |
 | `agent_start: true` | the session's own agent starts a run. It answers nothing by that | |
@@ -389,7 +389,8 @@ values and that the table should go, or be kept identical to it.
      `STEP-LOOP.md` or the dark-mode marker, an outside review that cannot be had, a
      step in progress that it cannot pick up, a `step_ready` that fails in another way
      than exit 1, and anything else that makes the next step untrustworthy. With
-     `stops_to`, it asks by message too.
+     `stops_to`, it asks by message too, and says so by message when a run ends
+     without a stop.
    - It never touches the protected branch. The operator promotes the integration
      branch to it, when they choose.
    - `/step-loop:dark on` (the operator types it, or sends it, where

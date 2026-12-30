@@ -171,6 +171,21 @@ else
   fails=$((fails+1))
 fi
 
+# The run `marks` shows that marks are read past only if its three records have them: each
+# name in bold and each id in code, in the commands that the CLI ran. One grep on the file:
+# under pipefail, a pipe into grep -q can fail although the text is there.
+plain=""
+for want in '**message** `msg-4811`, **turn** `in-4811`:' '**message** `in-4821`:' \
+    '**message** `msg-4822`:'; do
+  grep -qF -- "Z, $want" "$T/marks/stream" || plain="$plain ($want)"
+done
+if [ -z "$plain" ]; then
+  echo "ok   answer.sh: the run 'marks' has every name in bold and every id in code"
+else
+  echo "FAIL answer.sh: the run 'marks' did not record these with their marks:$plain"
+  fails=$((fails+1))
+fi
+
 # No call of the trial may reach a messaging tool but the stand-in: not the user's own
 # server, and not the built-in tool. 30 calls, as the usage comment says.
 if reach="$(python3 - "$T/good/stream" <<'PY'
