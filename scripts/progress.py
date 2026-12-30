@@ -6,6 +6,8 @@
   progress.py at <stage> [full]         what comes next: plan, build, verify, passed or pr
   progress.py round <full|lite|recheck> a verifier is about to go out
   progress.py verdict <PASS|FAIL>       the last round's outcome; FAIL reads the findings on stdin
+  progress.py review <asked|reminded|failed>   an outside review of the committed work, at pr:
+                                        when it was asked for, or a round that failed (findings on stdin)
   progress.py stop <reason> [--step <NN>]   record a stop, its text on stdin; prints its id
   progress.py sent <id>                 the stop was sent
   progress.py answer <id> [--message <id>] [--turn <id>]   the operator's words on stdin
@@ -14,6 +16,8 @@
   progress.py clear                     remove the record
 
 The record is <unattended_log>progress.json. It is never proof: resume compares it with git.
+With split_commit: true in STEP-LOOP.md a step is committed twice, and resume knows the place
+count, between the two.
 A stop that belongs to no record (--step, or a parked step's) is kept in stops.json beside it.
 """
 import datetime
@@ -35,6 +39,7 @@ ROUND_KEYS = ("kind", "tree", "verdict", "blocking")
 STOP_KEYS = ("id", "reason", "text", "sent", "answer")
 ANSWER_KEYS = ("words", "message", "turn", "time")
 BOOKS = ("PLAN.md", "COUNT.jsonl")  # the orchestrator's own; no worker edits them
+REVIEW_KEYS = ("commit", "asked", "reminded")
 STEP = r"[0-9]+[a-z]?"
 
 
@@ -123,7 +128,8 @@ def text(value):
 
 def validate(record):
     oid = r"[0-9a-f]{40}|[0-9a-f]{64}"
-    keys(record, KEYS, "the record")
+    asked = isinstance(record, dict) and "review" in record
+    keys(record, KEYS + ("review",) if asked else KEYS, "the record")
     need(type(record["v"]) is int and record["v"] == 1, "v")
     need(matches(STEP, record["step"]), "step")
     # Nothing that would make refs/heads/<branch> name something else than a branch.
@@ -136,15 +142,29 @@ def validate(record):
     need(record["at"] in STAGES, "at")
     need(matches(oid, record["head"]) and matches(oid, record["tree"]), "head or tree")
     need(isinstance(record["rounds"], list) and isinstance(record["stops"], list), "rounds or stops")
+    before = None
     for one in record["rounds"]:
         keys(one, ROUND_KEYS, "a round")
-        need(one["kind"] in VERIFIER_KINDS and matches(oid, one["tree"]), "a round")
+        need(one["kind"] in VERIFIER_KINDS + ("review",) and matches(oid, one["tree"]), "a round")
+        if one["kind"] == "review":
+            need(one["verdict"] == "FAIL" and (before is None or before["verdict"] == "PASS"),
+                 "a review that does not follow a PASS, or is no FAIL")
+        if before is not None and before["kind"] == "review":
+            need(one["kind"] == "full", "the round after a failed review is a full one")
+        before = one
         need(one["verdict"] is None or one["verdict"] in VERDICTS, "a verdict")
         need(text(one["blocking"]) if one["verdict"] == "FAIL" else one["blocking"] is None,
              "a round's findings")
     ids = set()
     for one in record["stops"]:
         validate_stop(one, re.escape(record["step"]), ids)
+    if asked:
+        one = record["review"]
+        keys(one, REVIEW_KEYS, "the review")
+        need(matches(oid, one["commit"]), "the review's commit")
+        utc(one["asked"])
+        if one["reminded"] is not None:
+            utc(one["reminded"])
 
 
 def validate_stop(one, step, ids):
@@ -284,6 +304,34 @@ def parking(commit):
     return re.match(r"step [^:]*: parked: ", title) is not None
 
 
+def parents(commit):
+    return line("rev-list", "--parents", "-n1", commit).split()[1:]
+
+
+def split_place(record, tip, tree, built_then):
+    """With split_commit, the place of a step that passed and has commits since; else None.
+    `built_then` is the built work of the record, counted as with_record counts it."""
+    step, head = record["step"], record["head"]
+    first, second = tip, None
+    if parents(tip) != [head]:
+        second, above = tip, parents(tip)
+        if len(above) != 1 or parents(above[0]) != [head]:
+            return None
+        first = above[0]
+    if (parking(tip) or parking(first) or not built_then
+            or beyond(step, differ(record["tree"], first + "^{tree}"), True)):
+        return None
+    changed = differ(tip, tree)
+    if second is None:
+        if all(name in BOOKS for name in changed):
+            return "count", "what passed is committed, and the status row and count line are not"
+        return None
+    both = differ(first, second)
+    if not changed and both and all(name in BOOKS for name in both):
+        return "pr", "what passed, the status row and the count line are committed"
+    return None
+
+
 def with_record(record):
     step, branch, at, head = record["step"], record["branch"], record["at"], record["head"]
     ref = "refs/heads/" + branch
@@ -311,8 +359,12 @@ def with_record(record):
     if (built_then and not built) or (not plan and has_plan(record["tree"], fork, step)):
         return "ask", "recorded work is no longer in the tree; look in `git stash list`"
     if tip != head:
-        if (at == "passed" and built_then and clean
-                and line("rev-list", "--parents", "-n1", tip).split()[1:] == [head]
+        if at == "passed" and setting("split_commit") == "true":
+            place = split_place(record, tip, tree, built_then)
+            if place:
+                return place
+        elif (at == "passed" and built_then and clean
+                and parents(tip) == [head]
                 and not beyond(step, differ(record["tree"], tree), True)
                 and not parked):
             return "pr", "what passed is committed"
@@ -342,6 +394,9 @@ def with_record(record):
             return "build", "built work during a build"
         return "verify", ("built work under a parking commit: a full round" if clean and parked
                           else "built work that is not committed: a full round")
+    if at in ("verify", "passed") and clean and any(
+            one["kind"] == "review" and one["tree"] == tip_tree for one in record["rounds"]):
+        return "verify", "nothing changed since a failed review: a full round"
     if at in ("verify", "passed") and clean and own and not parked:
         return "pr", "nothing to verify, and the branch has a commit of its own"
     if plan or record["tier"] != "full":
@@ -416,6 +471,8 @@ def mark(record):
         raise Refused(f"{show(record['branch'])} is not checked out")
     record["head"] = line("rev-parse", "HEAD")
     record["tree"] = snapshot()
+    if "review" in record and record["review"]["commit"] != record["head"]:
+        del record["review"]
 
 
 def step_of(stop_id):
@@ -506,6 +563,38 @@ def verdict(path, outcome):
     save(path, record)
 
 
+def review(path, what):
+    if what not in ("asked", "reminded", "failed"):
+        raise Usage
+    record = existing(path)
+    if record["at"] != "pr":
+        raise Refused("the record is not at pr")
+    if current_branch() != record["branch"]:
+        raise Refused(f"{show(record['branch'])} is not checked out")
+    if line("rev-parse", "HEAD") != record["head"]:
+        raise Refused("HEAD is not the recorded commit")
+    if what == "failed":
+        if record["rounds"] and record["rounds"][-1]["verdict"] != "PASS":
+            raise Refused("the last round is not a PASS")
+        findings = stdin_text("findings of the review")
+        mark(record)
+        record["rounds"].append({"kind": "review", "tree": line("rev-parse", "HEAD^{tree}"),
+                                 "verdict": "FAIL", "blocking": findings})
+        record["at"] = "build"
+        record.pop("review", None)
+        save(path, record)
+        return
+    when = stamp(now())
+    if what == "asked":
+        record["review"] = {"commit": record["head"], "asked": when, "reminded": None}
+    elif record.get("review", {}).get("commit") != record["head"]:
+        raise Refused("no review was asked for")
+    else:
+        record["review"]["reminded"] = when
+    save(path, record)
+    print(when)
+
+
 def stop(path, reason, *options):
     if reason not in STOPS:
         raise Usage
@@ -594,7 +683,7 @@ def clear(path):
 
 # command -> (function, fewest and most arguments)
 COMMANDS = {"start": (start, 2, 2), "at": (at, 1, 2), "round": (round_, 1, 1),
-            "verdict": (verdict, 1, 1), "stop": (stop, 1, 3), "sent": (sent, 1, 1),
+            "verdict": (verdict, 1, 1), "review": (review, 1, 1), "stop": (stop, 1, 3), "sent": (sent, 1, 1),
             "answer": (answer, 1, 5), "drop": (drop, 1, 1), "park": (park, 0, 0),
             "clear": (clear, 0, 0)}
 

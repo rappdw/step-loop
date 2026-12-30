@@ -328,6 +328,9 @@ python3 "$script" status > "$T/out" 2>&1; status=$?; got
 same "T7 status: on, exit 0" "$status $first" "0 dark: on"
 has "T7 status shows the marker" "$out" $'\nmessage: m1'
 has "T7 status lists it" "$out" $'\nno reply yet: m1 (on, '
+time='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
+grep -qE "^no reply yet: m1 \(on, $time, on until $time\)$" <<< "$out" \
+  && pass "T7 status shows the result of a finished request" || bad "T7 status result: $out"
 python3 "$script" replied nobody > "$T/out" 2> "$T/err"; status=$?; got
 if [ "$status" = 1 ] && [[ $err == *"no request by message nobody"* ]] && [ -z "$out" ]
 then pass "T7 an unknown id is refused"; else bad "T7 replied nobody ($status $err)"; fi
@@ -407,7 +410,7 @@ new; echo nothing > .gitignore; commit; push; on m1; refused "T8 unattended_log 
 absent "T8 ... nothing written" $L
 same "T8 ... git status is clean" "$(git status --porcelain)" ""
 partly() { new; printf '%s\n' "$@" > .gitignore; commit; push; }
-partly '.step-decisions/*.json*' '.step-decisions/DARK*'; on m1; refused "T8 the log is not ignored" ".md is not ignored"
+partly '.step-decisions/*.json*' '.step-decisions/DARK' '.step-decisions/DARK.tmp'; on m1; refused "T8 the log is not ignored" ".md is not ignored"
 partly '.step-decisions/*.json*' '.step-decisions/*.md' '.step-decisions/*.tmp'; on m1
 refused "T8 the marker is not ignored" "$M is not ignored"
 partly '.step-decisions/*.json*' '.step-decisions/*.md' '.step-decisions/DARK'; on m1

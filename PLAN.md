@@ -27,7 +27,7 @@ is off by default, and the terminal always works.
 | 08 | Stops, answers and routine questions by message | 06a, 07 | | done |
 | 09 | Starting without a person, and steps that are not ready | 07 | | done |
 | 10 | Dark mode by message | 08 | | done |
-| 11 | Waiting for an outside review | 08 | | todo |
+| 11 | Waiting for an outside review | 08 | | done |
 | 12 | Init, upgrade notes and version 0.5.0 | 09, 10, 11 | | todo |
 
 Steps 01 to 05 built 0.4.0. Their briefs are in this file at the tag `v0.4.0`, and

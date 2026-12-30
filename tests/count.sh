@@ -359,4 +359,12 @@ no = ["step-loop:planner2", "x-step-loop:planner", "general-purpose", ""]
 sys.exit(not (all(re.search(m, a) for a in yes) and not any(re.search(m, a) for a in no)))' \
   "$here/hooks/hooks.json" && pass "the matcher takes the three workers only" || bad "the matcher takes the three workers only"
 
+
+# A failed outside review, as the loop writes it: after a PASS, then the fix's own rounds.
+failed_review="d['rounds']=[R(), R('PASS'), R($RV), R(), R('PASS')]"
+accepts "a failed review and the rounds after it" "$failed_review"
+four="d['rounds']=[R(), R('PASS'), R($RV), R(), R(), R('PASS')]"
+rejects "four failures, one a review, need round_cap" "$four" "4 failed rounds and no round_cap stop"
+accepts "four failures, one a review, with round_cap" "$four; d['stops']=['round_cap']"
+
 [ "$fails" -eq 0 ] && echo "count: all checks passed" || { echo "count: $fails failed"; exit 1; }

@@ -520,4 +520,127 @@ print(s["answer"]["words"] == sys.argv[1], s["answer"]["turn"])' "$words")" "Tru
   fi
 done
 
+
+# 17. A failed outside review counts, although a commit followed the PASS.
+review() { # review <args...>; sets status, out, err
+  bash "$script" review "$@" > "$T/out" 2> "$T/err" < /dev/null
+  status=$?; out="$(cat "$T/out")"; err="$(cat "$T/err")"
+}
+tip() { git rev-parse HEAD; }
+counted() { # counted <number of failed rounds> <limit> [, counted before]: the line of the last review
+  same "${4:-review}: exit 0 and the count" "$status $out$err" \
+    "0 step-loop round cap: step-07-export: failed review of $(tip)${3:-}; $1 failed rounds, the limit is $2"
+}
+revrows() { cat "$state/reviews" 2>/dev/null | wc -l | tr -d ' '; }
+# noted <label> <reason> <args...>: refused for that reason, and nothing is recorded
+noted() {
+  local label="$1" reason="$2" before; shift 2
+  before="$(cat "$state/reviews" 2>/dev/null)"
+  review "$@"
+  refused "$label" "$reason"
+  same "$label: nothing is recorded" "$(cat "$state/reviews" 2>/dev/null)" "$before"
+}
+reviewed() { # three failed rounds, a PASS and its commit: the review is the fourth failure
+  new_repo; rounds 4; commit; [ "$got" = "0 0 0 0" ] || bad "set-up: four rounds ($got)"
+}
+
+reviewed; rounds 1; same "without a failed review the next verifier runs" "$got" 0
+reviewed; review "$(tip)"; counted 4 4 "" "a review after three failed rounds and a commit"
+same "one row: the branch and the commit" "$(cat "$state/reviews")" "$(printf 'step-07-export\t%s' "$(tip)")"
+rounds 1; same "a review after three failed rounds and a commit: the next verifier is refused" "$got" 2
+refused "and the refusal says four" "4 failed verify rounds on step-07-export, and the limit is 4"
+before="$(cat "$state/reviews")"
+review "$(tip)"; counted 4 4 ", counted before" "twice"
+same "twice writes one row" "$(cat "$state/reviews")" "$before"
+old="$(tip)"; commit; review "$old"
+same "one that is there already is taken after a further commit too" "$status $out $(cat "$state/reviews")" \
+  "0 step-loop round cap: step-07-export: failed review of $old, counted before; 4 failed rounds, the limit is 4 $before"
+
+new_repo; rounds 3; commit; review "$(tip)"; counted 3 4 "" "two failed rounds, a PASS and a review"
+printf 'step-07-export\t%s\n' "$(tip)" >> "$state/reviews"
+rounds 1; same "a doubled row counts once" "$got" 0
+
+new_repo; rounds 2; commit; review "$(tip)"; counted 2 4 "" "the first commit's review"
+rounds 1; commit; review "$(tip)"; counted 3 4 "" "the second commit's review"
+same "two commits, two rows" "$(revrows)" 2
+rounds 2; same "two reviews count two" "$got" "0 2"
+
+new_repo; rounds 4; commit
+printf 'step-07a-export\t%s\nstep-08-next\t%s\n' "$(tip)" "$(tip)" > "$T/other"; cp "$T/other" "$state/reviews"
+rounds 1; same "another branch's review does not count" "$got" 0
+
+reviewed; review "$(tip)"
+approve 2 "two more"; same "approve after a failed review" "$status $out" \
+  "0 step-loop round cap: step-07-export: 2 more rounds, limit now 6"
+rounds 3; same "typed: exactly two more run" "$got" "0 0 2"
+cap_repo; rounds 4; commit
+nothing "before the review there is nothing to approve" "nothing to approve" 1 go --stop "$SID" --message m1
+review "$(tip)"; approve 1 go --stop "$SID" --message m1
+same "by message after a failed review" "$status $out" \
+  "0 step-loop round cap: step-07-export: 1 more rounds, limit now 5"
+rounds 2; same "by message: exactly one more runs" "$got" "0 2"
+
+reviewed; mkdir .step-decisions; echo 'until: 2999-01-01T00:00:00Z' > .step-decisions/DARK
+review "$(tip)"; counted 4 4 "" "counted with the marker"
+same "counted with the marker: the row is there" "$(revrows)" 1
+
+reviewed; review "$(tip)"; commit; review "$(tip)"; counted 5 4 "" "a review that fails at the cap"
+same "a review that fails at the cap is recorded" "$(revrows)" 2
+
+new_repo; rounds 2; commit; old="$(tip)"; commit; new="$(tip)"
+noted "another commit is refused" "is not the newest commit of step-07-export" "$old"
+noted "a 64-digit id is an id, only not this commit" "is not the newest commit" "$(printf '%064d' 1)"
+for id in "" HEAD "${new:0:12}" "${new}0" "$(printf '%041d' 1)" "$(printf %s "$new" | tr a-f A-F)x" "step-07-export"; do
+  noted "not a full id: '$id'" "full id of the commit" "$id"
+done
+noted "review without a commit" "usage: round-cap.sh"
+has_usage() { case $err in *"round-cap.sh review <commit>"*) pass "$1" ;; *) bad "$1: $err" ;; esac; }
+has_usage "the usage text names review"
+noted "review with two words" "usage" "$new" x
+commit "step 07: parked: a host action"
+noted "the parking commit itself" "is not the newest commit" "$(tip)"
+review "$new"; same "the commit under a parking commit is accepted" "$status $(revrows)" "0 1"
+
+new_repo; rounds 1; commit; git checkout -q --detach
+noted "a detached HEAD" "HEAD is detached" "$(tip)"
+git checkout -q -b main
+noted "not on a step branch" "not on a step branch" "$(tip)"
+same "no file for either" "$([ -e "$state/reviews" ] && echo there)" ""
+if [ "$(id -u)" != 0 ]; then
+  git checkout -q step-07-export; : > "$state/reviews"; chmod 444 "$state/reviews"
+  noted "reviews cannot be written" "cannot write" "$(tip)"
+  chmod 644 "$state/reviews"
+fi
+
+# A damaged reviews file refuses the hook, an approval and a review.
+damaged() { # damaged <label> <reason>
+  dispatch; refused "a damaged reviews file refuses the hook: $1" "$2"
+  approve 1 go; refused "and an approval: $1" "$2"
+  review "$(tip)"; refused "and a review: $1" "$2"
+}
+h="$(printf '%040d' 1)"
+for row in 'nope' "step-07-export $h" "$(printf 'step-07-export\tabc')" "$(printf 'main\t%s' "$h")" "" \
+    "$(printf 'step-07-export\t%s\r' "$h")"; do
+  new_repo; mkdir "$state"; printf '%s\n' "$row" > "$state/reviews"
+  damaged "row '$row'" "$state/reviews holds a line"
+done
+new_repo; mkdir -p "$state/reviews"; damaged "a directory" "$state/reviews is not a readable file"
+new_repo; mkdir "$state"; ln -s nowhere "$state/reviews"
+damaged "a dangling symlink" "$state/reviews is not a readable file"
+if [ "$(id -u)" != 0 ]; then
+  new_repo; mkdir "$state"; : > "$state/reviews"; chmod 000 "$state/reviews"
+  damaged "unreadable" "$state/reviews is not a readable file"
+  chmod 644 "$state/reviews"
+fi
+reviewed
+printf 'step-07-export\t%s' "$(printf '%040d' 1)" > "$state/reviews"
+rounds 1; same "a last row without a newline is a row" "$got" 2
+review "$(tip)"
+same "and the next review goes on its own line" "$status $(revrows) $(grep -c '^step-07-export' "$state/reviews")" "0 2 2"
+
+new_repo; echo ignored.log > .gitignore; echo x > untracked; echo y > ignored.log; rounds 2; commit
+tree() { fp; git status --porcelain --ignored -uall; git rev-parse HEAD; }
+before="$(tree)"
+review "$(tip)"; same "a review leaves the tree and fp alone" "$status $(tree)" "0 $before"
+
 [ "$fails" -eq 0 ] && echo "round-cap: all passed" || { echo "round-cap: $fails failed"; exit 1; }
