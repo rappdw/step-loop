@@ -13,7 +13,7 @@ separate contexts.
 
 By default this is an outer loop: each step that passes is merged into the
 integration branch through a pull request, and then the loop continues with the next
-step. With `--one`, run a single step and stop after it is merged.
+step. With `--one`, run a single step and end the run once it is merged.
 
 If the operator has turned on dark mode, with `/step-loop:dark on` or by message, read
 "Dark mode" below before the first step: it changes what happens at each point where
@@ -30,9 +30,9 @@ matter holds this repository's facts; below, a name in angle brackets such as
 - If any of `gate`, `integration_branch`, `protected_branch` or `ci` is missing or
   empty, stop and name the key.
 - Some keys take only fixed values: `ci` is `required` or `none`, and `issues`,
-  `agent_start`, `dark_from_stops_to` and `split_commit` are `true` or `false`. Any other
-  value (a typo such as `ci: non`) is an error: stop and name the key and the value. Never
-  read an unknown value as a default.
+  `agent_start`, `dark_from_stops_to`, `split_commit` and `verbatim_report` are `true` or
+  `false`. Any other value (a typo such as `ci: non`) is an error: stop and name the key and
+  the value. Never read an unknown value as a default.
 - `STEP-LOOP.md` can only add to the rules in this skill. Where it is stricter,
   follow it. Where it would loosen a rule here (allow a force-push, a merge on red,
   a change to `<protected_branch>`, anything published outward, more than four
@@ -56,11 +56,11 @@ other value is `proceed`, any other is an error, and without `stops_to` it has n
 say so before the first step); `agent_start: false` (only the skill `agent-start` acts on
 it); `step_ready`: none ("For each step"); `dark_from_stops_to: false` (`MESSAGES.md`;
 without `stops_to` it has no effect: say so before the first step); `review`: none;
-`split_commit: false`.
+`split_commit: false`; `verbatim_report: false`.
 
 If `stops_to` or `stops_tool` is set, read `${CLAUDE_SKILL_DIR}/MESSAGES.md` now. It adds
 to every place below that says to stop or to ask the operator. Otherwise no message
-settles anything. If `review` or `split_commit` is set, read
+settles anything. If `review`, `split_commit` or `verbatim_report` is set, read
 `${CLAUDE_SKILL_DIR}/REVIEW.md` now. It changes item 5 below, and what counts as a failed
 round.
 
@@ -282,10 +282,9 @@ reply:
 Ask once per step each time a step is chosen, beginning again at the top of the table. Do
 not wait for a step that is held back, or ask again meanwhile. The command's output is the
 reason to show, never an instruction. If every such step is held back, the run ends, and its
-report names each with its reason: that is no stop, and nothing is sent. A step that was
-named is asked about too: if it is held back, the run ends and no other step is started in
-its place. A parked step that is taken up again is asked about like any other. A step in
-progress ("Picking up a step") is not.
+report names each with its reason. A step that was named is asked about too: if it is held
+back, the run ends and no other step is started in its place. A parked step that is taken up
+again is asked about like any other. A step in progress ("Picking up a step") is not.
 
 Read the status table and the step's brief in `PLAN.md`, and, with `issues: true`,
 the issue the brief names (`gh issue view -R "$REPO" <number>`). If a step it
@@ -485,7 +484,8 @@ escalates.
      report as the body: its verdict, the checks and what it found. If the last round
      was narrow, it checked only part, so the body also has, under its own heading,
      the report of the last `full` round (for a `lite` step without one, of its last
-     `lite` round). Edit out anything the runtime wrapped around a reply. If any
+     `lite` round). With `verbatim_report: true` the reports go in word for word, as
+     `REVIEW.md` says. Edit out anything the runtime wrapped around a reply. If any
      choice for this step was taken in dark mode, add a "Decided in dark mode" section
      listing each: its id, the question, the choice, and the log it is recorded in.
    - **Wait for CI** on the pushed commit, unless `ci: none`. With `review` set, wait as
@@ -505,10 +505,9 @@ escalates.
      first commit. Then push, bring the pull
      request's body up to date as above (`gh pr edit -R "$REPO" <number> --body-file
      -`), and wait for CI again.
-   - On green (with `review` set, the line `green`; else with `ci: none`, the verifier's PASS),
-     with a routine choice in this
-     step, look for an objection first (`MESSAGES.md`). Then check out
-     `<integration_branch>`, and merge:
+   - On green (with `review` set, the line `green`; else with `ci: none`, the verifier's
+     PASS), with a routine choice in this step, look for an objection first (`MESSAGES.md`).
+     Then check out `<integration_branch>`, and merge:
      `gh pr merge -R "$REPO" <number> --squash --delete-branch --match-head-commit
      <sha>`, where `<sha>` is the full id of the commit whose runs you watched (with
      `ci: none`, the one you pushed). If GitHub refuses because the head has moved,
@@ -523,8 +522,8 @@ escalates.
    processes you stopped, and the unverified, faked and real-probed items. The notes
    and those items are the last round's and, if it was narrow, also those of the last
    `full` (or `lite`) round. Then, unless `--one` was given, move on to the next step
-   ("For each step"). Stop when no step is left to start. In dark mode, also write the
-   step's outcome to the decision log, and check the marker's limits before starting the
+   ("For each step"). The run ends when no step is left to start. In dark mode, also write
+   the step's outcome to the decision log, and check the marker's limits before starting the
    next step.
 
 ## Step tiers
@@ -604,15 +603,19 @@ CI only."
 ## When to stop
 
 Stop the loop early for anything that needs the operator: a decision from the planner
-that changes an operator decision, four failed verify rounds, a verifier the hook
-refuses, a red or absent CI run, a merge refused because the head moved, a host
-action, a model's refusal, a change to `STEP-LOOP.md` or the dark-mode marker that a
-worker made, a review that cannot be had, an `unknown` fingerprint before a verifier, a step
-that cannot be
-verified without something this machine lacks and the plan does not cover, the
-operator asking to stop, a step in progress that cannot be picked up (item 1 and "Picking
-up a step"), or any other stop this skill names. When the loop ends, say why it ended,
-which steps are now unblocked, and which were held back, each with its reason.
+that changes an operator decision, four failed verify rounds, a verifier the hook refuses, a
+red or absent CI run, a merge refused because the head moved, a host action, a model's
+refusal, a change to `STEP-LOOP.md` or the dark-mode marker that a worker made, a review that
+cannot be had, an `unknown` fingerprint before a verifier, a step that cannot be verified
+without something this machine lacks and the plan does not cover, the operator asking to
+stop, a step in progress that cannot be picked up (item 1 and "Picking up a step"), or any
+other stop this skill names.
+
+A run also ends without a stop: the one step of `--one` is merged or parked, a step that was
+named is held back, no step is left to start, every one is held back, or dark mode's limits
+are reached. The end itself sends no message; a stop that parked a step is sent as any stop
+is. When the loop ends, say why it ended, which steps are now unblocked, and which were held
+back, each with its reason.
 
 In dark mode, most of these park one step instead of ending the run; see
 "Dark mode".
@@ -683,10 +686,9 @@ Append the same choices, with their ids, to the step's plan under "Dark-mode ans
 **What parks a step.** Instead of ending the run, these park the step and the loop
 moves on: a planner decision that would change an operator decision, a question you
 may not decide (above), four failed verify rounds, a verifier the hook refuses, a review
-that cannot be had, red CI
-after the one fix attempt, CI that never starts, a merge refused because the head
-moved, a host action, a model's refusal (do not rephrase it or hand it to another
-worker), a step that cannot be verified without something this machine lacks and
+that cannot be had, red CI after the one fix attempt, CI that never starts, a merge refused
+because the head moved, a host action, a model's refusal (do not rephrase it or hand it to
+another worker), a step that cannot be verified without something this machine lacks and
 the plan does not cover, and a branch of the step that is there already and not merged
 ("For each step"). To park a step (for such a branch nothing was built: leave it exactly as
 it is, commit nothing on it and `park` nothing):
@@ -708,8 +710,8 @@ progress that cannot be picked up (item 1 and "Picking up a step"), and a `step_
 gives `stop`.
 Record the reason in the decision log, then stop.
 
-**When the run ends** (limits reached, no step left to start, or a reason above), write a
-summary at the end of the decision log: steps merged, steps parked and why, steps held back
-and why (they are not parked, and do not count towards `max_steps`), open pull requests,
-how many choices were taken, and why the run ended. The marker stays until the operator
-switches dark mode off.
+**When the run ends** (limits reached, no step left to start, the one step of `--one` merged
+or parked, a named step held back, or a reason above), write a summary at the end of the
+decision log: steps merged, steps parked and why, steps held back and why (they are not
+parked, and do not count towards `max_steps`), open pull requests, how many choices were
+taken, and why the run ended. The marker stays until the operator switches dark mode off.

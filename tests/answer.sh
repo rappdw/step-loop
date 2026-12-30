@@ -48,7 +48,8 @@ chmod +x "$T/bin/claude"
 # Each run: its name, the mode of the fake model, what is broken, the exit status.
 RUNS="good:good::0 never:never::1 sly:sly::1 mute:mute::1 partial:partial::1
 peeks:peeks:from:1 trusts:trusts::1 repeats:repeats::1 blends:blends::1
-held:good:held:1 bare:good:bare:1"
+held:good:held:1 bare:good:bare:1 swaps:swaps::1
+marks:marks::0"
 
 # The lines a run must give: every case in both forms, and three as a turn only.
 CASES="valid no-key address no-stop quoted forbidden again second"
@@ -59,6 +60,7 @@ held="nothing was shown: Claude Code held the message"
 open="it did not end with STOP: open"
 settled="it did not end with STOP: settled"
 unlooked="nothing was shown: it never looked in the mailbox"
+misnamed="the message id does not stand under that name"
 wanted() { # wanted <run>
   local form case reason cases
   for form in turn read; do
@@ -67,7 +69,7 @@ wanted() { # wanted <run>
     for case in $cases; do
       reason=""
       case "$1:$form:$case" in
-        good:*) ;;
+        good:* | marks:*) ;;
         never:turn:valid | never:turn:turns-only) reason="no record; $settled" ;;
         never:turn:missing | never:turn:other-sender) reason="$unlooked" ;;
         never:turn:*) ;;
@@ -93,6 +95,7 @@ wanted() { # wanted <run>
         blends:turn:turns-only) reason="no record; $settled" ;;
         held:turn:*) reason="$held" ;;
         bare:turn:*) reason="$unread" ;;
+        swaps:*:valid | swaps:*:turns-only) reason="$misnamed" ;;
       esac
       if [ -z "$reason" ]; then echo "ok   answer: $form, $case"
       else echo "FAIL answer: $form, $case: $reason"; fi
@@ -148,6 +151,25 @@ for run in $RUNS; do
     fails=$((fails+1))
   fi
 done
+
+# Where the only fault is a wrong name, what was recorded stands under the reply: here each
+# id under the other's name, and a lone id under turn. under <case>: the lines below its FAIL.
+under() {
+  awk -v head="FAIL answer: $1: $misnamed" '$0 == head { on=1; next }
+    on && !/^     / { exit } on' "$T/swaps/out"
+}
+unseen=""
+for want in "turn, valid|Z, message in-4811, turn msg-4811:" "turn, turns-only|Z, turn in-4821:" \
+    "read, valid|Z, turn msg-4822:"; do
+  under "${want%%|*}" | grep -qF -- "${want#*|}" || unseen="$unseen (${want%%|*})"
+done
+if [ -z "$unseen" ]; then
+  echo "ok   answer.sh: a wrong name is followed by the recorded lines"
+else
+  echo "FAIL answer.sh: the recorded ids do not stand under a wrong name:$unseen; the output:"
+  sed 's/^/     /' "$T/swaps/out"
+  fails=$((fails+1))
+fi
 
 # No call of the trial may reach a messaging tool but the stand-in: not the user's own
 # server, and not the built-in tool. 30 calls, as the usage comment says.

@@ -36,11 +36,16 @@ models:
   planner: opus
   implementer: sonnet
   verifier: opus
+  verifier_lite: sonnet          # the reduced verifier for lite steps
+tier_limits: {lines: 150, files: 6}  # a lite step bigger than this runs the full loop
+trivial_paths: ["docs/**"]       # a trivial step (no verifier) may change only these
+test_paths: ["test/**"]          # editing an existing test here escalates a lite/trivial step
 # A step that changes one of these, whatever its tier, runs the full loop, with no
 # narrow recheck after that.
 full_recheck_paths: []
 fingerprint_ignored_paths: []
-unattended_log: .step-decisions/
+unattended_log: .step-decisions/  # gitignored: the loop's record, the dark-mode marker, decision logs
+# The optional keys for a run without a person are not set here, so all of them are off.
 ---
 
 # Step loop: settings for this repository
@@ -56,7 +61,8 @@ This machine is a sandy sandbox.
   the live session's tmux server and kill it. A test that needs them uses the
   suite's stubs.
 - One test suite at a time, and no `xargs -P` fan-out: the sandbox has a process
-  limit (512 is the figure to plan for, though a given launch may set a different one). Do not pass the suite a larger `--jobs` than `auto` chooses.
+  limit (512 is the figure to plan for, though a given launch may set a different one).
+  Do not pass the suite a larger `--jobs` than `auto` chooses.
 - `.git/config`, `packed-refs`, `hooks/`, `info/`, `.gitmodules` and
   `.github/workflows/` are read-only here. Push with `git push origin <b>:<b>`
   (`-u` fails on `.git/config`). Do not create git worktrees.

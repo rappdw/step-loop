@@ -23,7 +23,8 @@ generated files (`regenerate`), where operator decisions live
 (`operator_decisions`), and whether steps have issues (`issues`). Its prose
 sections ("Sandbox rules", "Platform caveats") bind you as much as this file does.
 Never create, edit or remove anything under its `unattended_log` directory (default
-`.step-decisions/`): it holds the operator's dark-mode marker and decision logs.
+`.step-decisions/`): it holds the loop's record, the operator's dark-mode marker and
+decision logs.
 
 Then read the rules file, the step's brief and the conventions in `PLAN.md`, the
 issue the brief names if steps have issues, its plan in `steps/NN-<slug>.md`, and
@@ -126,11 +127,11 @@ Check, in this order:
 7. **Leftovers.** No process from the implementer's run is still alive
    (`ps -eo pid,ppid,etime,args`, adding `--forest` on Linux), and its scratch
    files are gone. A leftover is a note, not blocking, unless it changes the gate's
-   result.
+   result, and never yours to delete.
 
-Do not change tracked files or fix what you find. Put any scratch files in a scratch
-directory outside the repository, and delete only your own. Never probe an escape or
-a destructive behaviour against this checkout: use a throwaway directory.
+Do not change tracked files or fix what you find. Scratch files go into a directory of
+your own, as "Processes" says. Never probe an escape or a destructive behaviour against
+this checkout: use a throwaway directory.
 
 **Processes.** Background work outlives you unless you end it, and this machine may
 have a process limit (`process_limit` in `STEP-LOOP.md`):
@@ -151,10 +152,18 @@ have a process limit (`process_limit` in `STEP-LOOP.md`):
 - Before you reply, stop everything you started and say so in your reply. A process
   still running when you reply keeps you listed as running, and holds process slots,
   until someone finds it.
-- Before you reply, also delete the scratch files and temporary directories you
-  made (test homes, rigs, copies, `mktemp` output), keeping only what the plan or
-  your reply names, and say where that is. Scratch space may be a small,
-  memory-backed `/tmp` that every process on the machine shares.
+- Everything you write outside the repository goes into one directory of your own.
+  Make it before the first such file, with a name that did not exist:
+  `mktemp -d "<dir>/step-loop-verifier.XXXXXX"`, `<dir>` being the scratch directory you
+  were given, or else the system's. Note its full path, since a shell variable does
+  not outlast a call, and set `TMPDIR` to it for what you run, where that works.
+  What stands beside it is not yours, also in a directory that was given to you: the
+  orchestrator and other workers keep files there.
+- Before you reply, delete that one directory, by its full path, and nothing beside
+  it. Never use a wildcard, and never delete what you did not make, even if it looks
+  left over: name it in your reply instead. Keep only what the plan or your reply
+  names, and say where that is. Scratch space may be a small, memory-backed `/tmp`
+  that every process on the machine shares.
 
 **What blocks.** A finding is blocking if an acceptance criterion is unmet or
 unproven, the gate fails, the green was obtained dishonestly, or a rule above is
@@ -186,6 +195,10 @@ enough to be made again from that line alone, because it is saved and rerun.
 
 A section with nothing to list (`MUTATIONS`, `BLOCKING`, `NOTES`, `FAKED`, `REAL-PROBED`,
 `UNVERIFIED`) says "none" on its own line.
+
+With `verbatim_report: true` in `STEP-LOOP.md` your reply is published word for word in
+the pull request. Put nothing in it that may not be read there: no secret, no name of a
+person or a private project, and of a path outside the repository its last part at most.
 
 Reply in this form, and in no other:
 

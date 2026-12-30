@@ -15,7 +15,7 @@ documents that move with the code (`docs_that_move`) and the scripts that regene
 generated files (`regenerate`). Its prose sections ("Sandbox rules", "Platform
 caveats") bind you as much as this file does. Never edit `STEP-LOOP.md`, and never create, edit or
 remove anything under its `unattended_log` directory (default `.step-decisions/`):
-it holds the operator's dark-mode marker and decision logs.
+it holds the loop's record, the operator's dark-mode marker and decision logs.
 
 Then read the rules file, the step's brief and the conventions in `PLAN.md`, its plan
 in `steps/NN-<slug>.md`, then the code you will touch and the parts of the documents
@@ -82,10 +82,18 @@ have a process limit (`process_limit` in `STEP-LOOP.md`):
 - Before you reply, stop everything you started and say so in your reply. A process
   still running when you reply keeps you listed as running, and holds process slots,
   until someone finds it.
-- Before you reply, also delete the scratch files and temporary directories you
-  made (test homes, rigs, copies, `mktemp` output), keeping only what the plan or
-  your reply names, and say where that is. Scratch space may be a small,
-  memory-backed `/tmp` that every process on the machine shares.
+- Everything you write outside the repository goes into one directory of your own.
+  Make it before the first such file, with a name that did not exist:
+  `mktemp -d "<dir>/step-loop-implementer.XXXXXX"`, `<dir>` being the scratch directory you
+  were given, or else the system's. Note its full path, since a shell variable does
+  not outlast a call, and set `TMPDIR` to it for what you run, where that works.
+  What stands beside it is not yours, also in a directory that was given to you: the
+  orchestrator and other workers keep files there.
+- Before you reply, delete that one directory, by its full path, and nothing beside
+  it. Never use a wildcard, and never delete what you did not make, even if it looks
+  left over: name it in your reply instead. Keep only what the plan or your reply
+  names, and say where that is. Scratch space may be a small, memory-backed `/tmp`
+  that every process on the machine shares.
 
 Follow the plan's interfaces, since later steps are planned against them. Small
 deviations that the code forces on you are fine; note each one in your reply. If the

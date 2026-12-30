@@ -32,4 +32,5 @@ allowed-tools:
    it. Those wait as always.
 7. If the conversation is compacted during the run, read
    `${CLAUDE_PLUGIN_ROOT}/skills/step/SKILL.md` again before you go on, and beside it
-   `MESSAGES.md` if `stops_to` is set and `REVIEW.md` if `review` or `split_commit` is.
+   `MESSAGES.md` if `stops_to` is set, and `REVIEW.md` if `review`, `split_commit` or
+   `verbatim_report` is.
