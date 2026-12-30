@@ -59,10 +59,10 @@ without `stops_to` it has no effect: say so before the first step); `review`: no
 `split_commit: false`; `verbatim_report: false`.
 
 If `stops_to` or `stops_tool` is set, read `${CLAUDE_SKILL_DIR}/MESSAGES.md` now. It adds
-to every place below that says to stop or to ask the operator. Otherwise no message
-settles anything. If `review`, `split_commit` or `verbatim_report` is set, read
-`${CLAUDE_SKILL_DIR}/REVIEW.md` now. It changes item 5 below, and what counts as a failed
-round.
+to every place below that says to stop or to ask the operator, and to the end of a run.
+Otherwise no message settles anything. If `review`, `split_commit` or `verbatim_report` is
+set, read `${CLAUDE_SKILL_DIR}/REVIEW.md` now. It changes item 5 below, and what counts as a
+failed round.
 
 ## Rules that hold for the whole run
 
@@ -613,9 +613,9 @@ other stop this skill names.
 
 A run also ends without a stop: the one step of `--one` is merged or parked, a step that was
 named is held back, no step is left to start, every one is held back, or dark mode's limits
-are reached. The end itself sends no message; a stop that parked a step is sent as any stop
-is. When the loop ends, say why it ended, which steps are now unblocked, and which were held
-back, each with its reason.
+are reached. When the loop ends, say why it ended, which steps are now unblocked, and which
+were held back, each with its reason. With `stops_to` set, an end without a stop also goes out
+as a message ("The end of a run" in `MESSAGES.md`).
 
 In dark mode, most of these park one step instead of ending the run; see
 "Dark mode".

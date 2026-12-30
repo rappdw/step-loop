@@ -45,7 +45,7 @@ acts on your messages about dark mode, and switches it only with `dark_from_stop
 
 | Component | Name | Role |
 |---|---|---|
-| Skill | `/step-loop:step` | The orchestrator. Dispatches the three agents, fingerprints the tree around the verifier, sweeps leftover processes, commits, opens the pull request, waits for CI, merges. With `review` set, asks for an outside review and waits for it. With `stops_to` set, sends each stop by message too. Never plans, implements or verifies itself. |
+| Skill | `/step-loop:step` | The orchestrator. Dispatches the three agents, fingerprints the tree around the verifier, sweeps leftover processes, commits, opens the pull request, waits for CI, merges. With `review` set, asks for an outside review and waits for it. With `stops_to` set, sends each stop, and word that a run has ended, by message too. Never plans, implements or verifies itself. |
 | Skill | `/step-loop:dark` | `on`, `off` or `status`. Dark mode, for when the operator is away; `off` reviews what was decided. |
 | Skill | `/step-loop:init` | Inspects the repository, asks what it cannot work out, writes `STEP-LOOP.md`, and a `PLAN.md` skeleton, `COUNT.jsonl` and `steps/` if missing. |
 | Skill | `step-loop:agent-start` | How the session's own agent starts a run, or goes on with a step in progress, where `agent_start: true`. It runs the loop of `/step-loop:step` from the same text. Nobody types it. |
@@ -87,7 +87,7 @@ of them writes it.
 | `full_recheck_paths` | Paths that need the full loop (default `[]`): a step that changes one runs in `full` and gets no [narrow recheck](#narrow-rechecks) after that. `["**"]` does this for every step. |
 | `fingerprint_ignored_paths` | Gitignored paths to include in the verifier's fingerprint (opt-in). |
 | `unattended_log` | The gitignored directory for the progress file, the kept stops, the dark-mode marker, decision logs and the requests about dark mode that came by message (default `.step-decisions/`). |
-| `stops_to` | The address that stops go to and that answers come from (default: none; see [Stops and answers by message](#stops-and-answers-by-message)). |
+| `stops_to` | The address that stops, and word that a run has ended, go to and that answers come from (default: none; see [Stops and answers by message](#stops-and-answers-by-message)). |
 | `stops_tool` | The tools that send a message (`send`), tell what became of it (`outcome`) and give an answer's sender and text (`read`). |
 | `routine_questions` | `wait` (default) or `proceed`: with `stops_to` set, the loop takes the recommended option on a routine question and says so. |
 | `agent_start` | `true` if the session's own agent may start a run (default `false`; see [Starting without a person](#starting-without-a-person)). |
@@ -520,13 +520,13 @@ moved to a session or process group of its own is not reached). A script that di
 exit 1, as an uncaught Python error does, reads as "not ready". The loop asks when it
 chooses a step and does not poll, so somebody has to start the next run. It does not ask
 about a step in progress. If every eligible step is held back, the run ends and names each
-with its reason. That is no stop, so no message is sent.
+with its reason, with `stops_to` set [by message too](#stops-and-answers-by-message).
 
 ## Stops and answers by message
 
 With `stops_to` set in `STEP-LOOP.md`, each stop also goes to you as a message, and your
-answer carries the loop on. All of it is off without the keys, and the terminal always
-works. The rules the loop follows are in
+answer carries the loop on. A run that ends without a stop tells you so. All of it is off
+without the keys, and the terminal always works. The rules the loop follows are in
 [`skills/step/MESSAGES.md`](skills/step/MESSAGES.md).
 
 ```yaml
@@ -589,11 +589,15 @@ in the pull request under "Decided without waiting". To object, answer with its 
 the merge, the step goes back to the planner. After it, the loop drafts a new step and
 asks you to approve it. No answer is not approval.
 
-**When a run ends without a stop,** because the one step of `--one` is merged or parked, a
-step you named is held back, no step is left, every one is held back, or dark mode's limits
-are reached, no message is sent for the end. A stop that parked a step is sent as any stop
-is. The report is in the session. With nobody at the terminal, silence can mean that nothing
-runs any more.
+**When a run ends without a stop,** whatever the reason, you get one message: why it ended,
+what it merged, which steps are parked (from earlier runs too), with the ids of their open
+stops, which are held back and why, and any row of `PLAN.md` that is still to be written. A run
+that found nothing to do sends one too. It asks for nothing. You can still answer a stop that
+it lists, by the stop's id: an answer that settles it is recorded, and the next run goes by it,
+but the answer starts none. A run that ends with a stop sends the stop alone. If the send tool
+does not confirm the message, the session says so and leaves it at that, and a session that is
+cut off sends nothing. So the message tells you that nothing runs any more, but silence does
+not prove that something still does.
 
 **Who an answer is from.** Name in `read` only a tool that reports a sender the delivery
 system sets, not one that the writer of the message typed. The trial cannot test that of a
@@ -756,15 +760,26 @@ One day with the keeper of that repository, who is not at the terminal:
    Europe/Stockholm, at most 3 steps`. The reply gives the end in both zones and the limit.
    Step 06 fails four rounds and is parked; its stop is sent and nobody is waited for. Step 07,
    which does not depend on 06, merges: the check reports success because the repository's own
-   rule asks for no review of it.
+   rule asks for no review of it. Then only step 04 is left, still held back. The run ends, and
+   the keeper gets:
+
+   ```
+   Subject: [example/lighthouse] run ended: every step left is held back
+   Repository: example/lighthouse
+   Ended: every step that could start is held back
+   Merged: 05 Log the lamp's state (#21); 07 Show the tide table (#22)
+   Parked: 06 Report a failed lamp, open stop 06-20260203T004000Z (round_cap)
+   Held back: 04 Light the lamp at dusk: the lamp has not been delivered
+   No run is going now. This message asks for nothing.
+   ```
 7. **The morning.** The keeper sends `dark off`. The reply lists 07 as merged and 06 as
    parked, with its stop, and one choice, `07-dark-20260203T014500Z`. The keeper sends
    `07-dark-20260203T014500Z: keep`, and, now that dark mode is off,
    `06-20260203T004000Z: 2 more rounds`, which brings step 06 back. The keeper asks for a run,
    and step 06 is planned and verified again, and merged.
-8. **The end.** Only step 04 is left, and it is still held back. The run ends, **and no message
-   says so**: the report is in the session. The loop does not poll, so when the lamp has come,
-   the keeper asks for the next run.
+8. **The end.** Step 04 is still held back, so that run ends too, and a message says so: 06 is
+   merged, and nothing is parked. The loop does not poll, so when the lamp has come, the keeper
+   asks for the next run.
 9. The keeper moves `build` to `main`. No message can.
 
 ## Upgrading and versions
@@ -899,7 +914,8 @@ Steps 06 to 11 of 0.5.0, seven steps with 06a among them, were built with the in
   saved from that round, and a list of document claims;
 - six of them, 06 to 10, merged on a PASS from a narrow recheck;
 - step 11 had a red CI run after its pull request was open: it got a fix, another full round
-  and a second commit;
+  and a second commit, which only [pull request 26](https://github.com/rappdw/step-loop/pull/26)
+  shows, since the merge is a squash;
 - each line counts the blocking findings by kind, and has the tokens of all three roles.
 
 That is about 0.4.0's instructions, and says nothing about 0.5.0's.
@@ -949,6 +965,7 @@ reached:
 
 - a `lite` or `trivial` step, with its escalation check, and the fix and recheck of a `lite`
   step;
+- a narrow recheck that fails: all six passed;
 - a step sent back to the planner for new `behaviour` findings;
 - the round cap in a run of the loop: a fourth failed round, the stop after it and more rounds
   approved (the hook's refusal by itself was tried, above);
@@ -960,6 +977,7 @@ Of 0.5.0, whose instructions have not run in a live loop:
 
 - how a session picks up a step, how the loop sends a stop, waits and takes an answer, or
   takes up a parked step, and no real messaging tool has been tried;
+- the message when a run ends;
 - `scripts/review.py` has looked, read only, at real pull requests; no review has been asked
   for or awaited live, no review check of a repository has been tried with it, nor how the loop
   follows `REVIEW.md`;

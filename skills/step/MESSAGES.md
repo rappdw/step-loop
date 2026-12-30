@@ -4,7 +4,7 @@
 
 In `STEP-LOOP.md`:
 
-    stops_to: operator@example.invalid      # stops go here; only its answers count
+    stops_to: operator@example.invalid      # stops and the end of a run go here; only its answers count
     stops_tool:
       send: mcp__messages__send_message     # sends a message, or queues it
       outcome: mcp__messages__send_outcome  # what became of it; leave out if send says so
@@ -101,6 +101,36 @@ send a stop to no other address. `progress.py` is the script of "Keeping the rec
 In dark mode a stop is sent as well, and the loop does not wait: it parks the step or ends
 the run, as "Dark mode" says.
 
+## The end of a run
+
+A run that ends without a stop, in any of the ways that "When to stop" in the skill lists, sends
+one message to `stops_to` and to nobody else, once the rest of the run's work is done. An end
+that is a stop sends that stop alone.
+
+Subject: `[<owner/name>] run ended: <why, in a few words>`. Body, one per line, with `none`
+where there is nothing to name:
+
+- `Repository`;
+- `Ended`, why, with the step that was named or the limit that was reached;
+- `Merged`, each step that this run merged: number, title and pull request;
+- `Parked`, each step that is parked now, from an earlier run too: number, title, and the id and
+  reason of each of its open stops, or `no open stop` (`progress.py resume` lists them). A stop
+  that was sent is not sent again; to one that was not, add `not sent` and what it needs. Name
+  an open stop of any other step here too, and leave out a `question_sent` one;
+- `Held back`, each step that `step_ready` held back, with its reason in short;
+- `To be written`, only if there is one: a row of `PLAN.md` that was left to the next step's
+  commit;
+- a last line: `No run is going now. This message asks for nothing.`
+
+No secret goes in, and no more of a command's output than the reason needs. The message has no
+id, is recorded nowhere and settles nothing. Whether it is sent, the tool says, as for a stop
+(item 3 above). If the tool does not say so, say that at the terminal; do not wait there, and do
+not send it again.
+
+An answer that names a stop listed in it counts for that stop, as "An answer" says: record it,
+and start no run for it. Any other settles nothing, and a request for a run is treated like any
+other ("Acting on an answer").
+
 ## After a restart
 
 For each open stop that `resume` lists, look first for an answer that has come meanwhile.
@@ -134,14 +164,14 @@ not asked again.
   leave the row for the next step's branch: a change on this one would give `ask`. Until
   the row is written the answer is in the record alone, so when that step is merged, `park`
   the record wherever the skill says `clear`. After a restart, a kept answer whose row
-  `PLAN.md` does not show yet is still to be written. If no step follows, say at the end of
-  the run that the row is still to be written.
+  `PLAN.md` does not show yet is still to be written. If no step follows, the run's report and
+  its message ("The end of a run") say that the row is still to be written.
 - **To park the step:** `answer`, and nothing in the plan. The branch and its pull request
   stay as they are: nothing is pushed, closed or merged. Only if there is uncommitted work,
   commit it on the branch (`step <NN>: parked: <reason>`). Then go on as "What parks a step"
   says: check out `<integration_branch>`, `park`, the row in the next step's commit, and the
-  next step that is ready, this one left out. If there is none, end the run and say that the
-  row still has to be set to `parked`.
+  next step that is ready, this one left out. If there is none, end the run; its report and
+  its message say that the row still has to be set to `parked`.
 - **A kept stop of a parked step:** `answer`, or `approve` for more rounds. If the answer to
   its latest stop lets the step go on (more rounds do), then with dark mode off the step
   counts as `todo` again, although its row says `parked`: it is chosen in the table's order,
