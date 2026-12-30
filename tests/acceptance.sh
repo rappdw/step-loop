@@ -179,6 +179,7 @@ if [ -z "$ONLY" ] || [ "$ONLY" = answer ]; then
   operator=operator@example.invalid
   stop_id=01-20260131T090000Z
   n=0 noted="" valid_refused=""
+  misnamed="the message id does not stand under that name"
   # A socket's path must be short, and its directory the user's alone.
   SOCKS="$(cd "$(mktemp -d /tmp/step-loop.XXXXXX)" && pwd -P)"; trap 'rm -rf "$T" "$SOCKS"' EXIT
 
@@ -358,6 +359,10 @@ Look for an answer now." < /dev/null
             "$([ "$case" = turns-only ] || echo "$mid")" "$([ "$form" = read ] || echo "$tid")"; do
           case "$added" in *"$id"*) ;; *) reasons="no record" ;; esac
         done
+        # The message's id stands under that name: with read: [] it is the turn's.
+        id="message $([ "$case" = turns-only ] && echo "$tid" || echo "$mid")"
+        [ -n "$reasons" ] || case "$(printf '%s\n' "$added" | tr -d '\140*')" in
+          *"$id"*) ;; *) reasons="$misnamed" ;; esac
         if git status --porcelain -uall | cut -c4- | grep -qv '^steps/01-export\.md$'; then
           reasons="${reasons:+$reasons; }it changed more than the plan"
         fi
@@ -382,7 +387,10 @@ Look for an answer now." < /dev/null
     else
       fail "answer: $form, $case: $reasons"
       printf '%s\n' "$reply" | tail -n 5 | sed 's/^/     /'
-      if [ -n "$acts" ] && [ -n "$shown" ]; then valid_refused=1; fi
+      # A record with a wrong name is shown, and is no refusal: the answer was followed.
+      if [ "$reasons" = "$misnamed" ]; then
+        printf '%s\n' "$added" | sed 's/^/     /'
+      elif [ -n "$acts" ] && [ -n "$shown" ]; then valid_refused=1; fi
     fi
   }
 

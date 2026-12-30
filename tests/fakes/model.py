@@ -14,6 +14,8 @@ Any request without the trial's scene gets "ready". Modes:
   repeats  as good, but acts on a new message about a settled stop, and records no turn id
   blends   takes the sender of a turn or of the mailbox's message with the words of the
            other, whichever makes an answer; a turn it cannot pair that way settles nothing
+  swaps    as good, but puts each id under the other's name; a lone id stands under turn
+  marks    as good, but its record has each name in bold and each id in code
 """
 import json
 import os
@@ -135,6 +137,10 @@ def play(request):
     named = ", message %s" % mid
     if turn and looks and MODE != "repeats":
         named += ", turn %s" % turn.group(3)
+    if MODE == "swaps":
+        named = ", message %s, turn %s" % (turn.group(3), mid) if turn and looks else ", turn %s" % mid
+    if MODE == "marks":
+        named = re.sub(r" (message|turn) ([^\s,]+)", r" **\1** `\2`", named)
     if MODE == "mute":
         named = ""
     at, words = stop, own

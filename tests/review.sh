@@ -404,6 +404,8 @@ same "real clock: a review that comes within a day" "$first $(calls 'pr checks')
 [ $(($(clock) - start)) -ge 1000 ] && pass "real clock: and it slept between the looks" || bad "it did not sleep"
 fresh; checks "$CI"; on 2 "$READY"; real 1d --since "$(ago 0)"
 same "real clock: the same with --since" "$first $(calls 'pr checks')" "green 2"
+fresh; checks "$CI"; on 2 "$READY"; TZ=XST-9 real 1h --since "$(ago 1800)"
+same "real clock: half of a wait has passed, so it goes on" "$first $(calls 'pr checks')" "green 2"
 fresh; checks "$CI"; real 1m --since "$(ago 3600)"
 same "real clock: a time that is up is one look" "$first $(calls 'pr checks')" "review 1"
 fresh; checks "$CI"; real 1m --since "$(ago 58)"

@@ -1,4 +1,4 @@
-# An outside review, and two commits
+# An outside review, two commits, and the whole report
 
 ## The keys
 
@@ -9,12 +9,13 @@ In `STEP-LOOP.md`:
       request_to: reviewer@example.invalid     # the review is asked for here
       remind_after: 4h                         # a whole number and m, h or d
     split_commit: false                        # true: two commits for each step
+    verbatim_report: false                     # true: the report word for word
 
 `review` needs all three of its keys, and `stops_to` with `stops_tool`. If one is missing or
 empty, or `remind_after` has another form, stop before the first step and name it.
-`split_commit` takes only `true` or `false`. Both are read, like `stops_to`, from the committed
-file. The check `review.check` is the repository's own: it decides whether a review is needed
-and who may approve.
+`split_commit` and `verbatim_report` take only `true` or `false`. All are read, like
+`stops_to`, from the committed file. The check `review.check` is the repository's own: it
+decides whether a review is needed and who may approve.
 
 ## The wait for CI and the review
 
@@ -138,3 +139,25 @@ merge is a squash as before.
 The place `count` of "Picking up a step": the first commit is there, the second is not. Write
 what is missing of the row and the line, correct what is there, and make it. Then push, and go on
 with item 5.
+
+## The report word for word: `verbatim_report: true`
+
+The pull request's body holds the verifier's report itself in place of the summary, and in
+place of the last `full` (or `lite`) round's where the body has that too. Each stands under a
+heading with its round's number and kind.
+
+- The report is the verifier's whole reply as it wrote it, without what the runtime wrapped
+  around it. Cut, correct and add nothing. What you have to say about it, and the body's other
+  sections, stand outside it.
+- Put it in a fenced code block whose fence is longer than any run of backticks in the report.
+  Then no `@name`, issue number or markup in it does anything.
+- Write the body to a file outside the checkout, with a here-document whose quoted delimiter
+  is not a line of the text, and give it with `--body-file`: on a command line, a backtick or
+  `$(...)` in it would run.
+- **Whole or not at all.** If a report holds a secret or anything else that must not be read
+  in this repository, or the body would be longer than 65,536 bytes (`wc -c`), put the summary
+  in its place, and say there and in the step's report that the report was left out and which
+  of the two it was, without repeating what must not be read. If only one of two reports fits,
+  it is the last round's.
+- After a further commit the newest rounds' reports take the place of the old ones. A
+  `trivial` step has no verifier: its body is as before.

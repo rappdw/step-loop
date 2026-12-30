@@ -5,6 +5,7 @@ user-invocable: false
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/dark.py" *)
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/progress.py" resume)
+  - Bash(git fetch origin)
   - Read(/${CLAUDE_PLUGIN_ROOT}/skills/step/**)
   - Read(/${CLAUDE_PLUGIN_ROOT}/skills/dark/**)
 ---
@@ -68,8 +69,10 @@ Dark mode by message. `<log>` is `unattended_log` of `STEP-LOOP.md` (default
    first: its id, the question, the choice, the reason, the confidence and what undoing it
    touches. Last, how to answer: `<id>: keep` or `<id>: change: <what instead>`, and that a
    choice without an answer stays unreviewed. If nothing is unreviewed, say so.
-7. **An answer to a choice** holds if the sender is right, its own words name the choice's id and
-   it is clear what the operator wants. One message may answer several, each by its id. "Keep
+7. **An answer to a choice** holds if `dark_from_stops_to` is `true` in the pushed file (`git
+   fetch origin`, then `git show origin/<integration_branch>:STEP-LOOP.md`: no script checks it
+   here), the sender is right, its own words name the choice's id and it is clear what the
+   operator wants. One message may answer several, each by its id. "Keep
    all" names none: one reply with the ids that are left. A choice that has an answer is settled;
    a further one does nothing. **Silence is never approval:** never record a choice as kept, or
    write `DECIDED`, without its answer. Record it in that choice's log, under

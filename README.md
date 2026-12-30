@@ -95,6 +95,7 @@ of them writes it.
 | `dark_from_stops_to` | `true` if a message from `stops_to` may switch dark mode (default `false`; no effect without `stops_to`; see [By message](#by-message)). |
 | `review` | A check that must be green before a step merges, where the review is asked for and when to remind (default: none; see [Waiting for an outside review](#waiting-for-an-outside-review)). |
 | `split_commit` | `true` for two commits per step (default `false`; see [Two commits for each step](#two-commits-for-each-step)). |
+| `verbatim_report` | `true` puts the verifier's report in the pull request word for word (default `false`; see [The verifier's report](#the-verifiers-report-in-the-pull-request)). |
 
 The prose sections, **Sandbox rules**, **Platform caveats** and **Notes**, carry the
 rest: commands never to run on this machine, what it cannot prove (carried as
@@ -128,8 +129,7 @@ to the loop, never loosen it.
   review that cannot be had, a step in progress that it cannot pick up
   ([Picking up a step](#picking-up-a-step)), a `step_ready` that fails in another way than
   exit 1, and anything else that makes the next step untrustworthy. It asks at the terminal,
-  and with `stops_to` set
-  [by message too](#stops-and-answers-by-message).
+  and with `stops_to` set [by message too](#stops-and-answers-by-message).
 - Never force-push, never amend a pushed commit, never merge on non-green checks,
   never touch the protected branch, publish nothing outward. The loop sends no message to
   anyone but the operator in the session, with two exceptions: the messages to `stops_to`,
@@ -171,8 +171,8 @@ again.
 
 A round is full all the same after red CI, after a failed outside review, after a changed
 fingerprint, after a new or revised plan, and when the loop's snapshots of the tree cannot
-tell. A step may merge on a narrow PASS; its pull request then carries the last full round's report
-too (for a `lite` step without one, the last reduced round's).
+tell. A step may merge on a narrow PASS; its pull request then carries the last full round's
+report too (for a `lite` step without one, the last reduced round's).
 
 `full_recheck_paths` names paths where that is not enough. A `lite` or `trivial` step
 that changes one [moves up to `full`](#step-tiers), and no step gets a narrow recheck
@@ -213,6 +213,9 @@ the loop before the verifier and fails the round after it. Its limits: gitignore
 files are left out by default, because gates write them (logs, caches); name paths
 in `fingerprint_ignored_paths` to include them. Writes outside the checkout, and
 inside a nested repository, are not seen.
+
+Each worker is told to make a scratch directory of its own and to delete only that; nothing
+enforces it.
 
 A plugin agent cannot carry its own hooks, and a hook that guessed whether a shell
 command writes would be a blocklist over shell syntax, so there is no such guard.
@@ -298,8 +301,8 @@ A session can end in the middle of a step. When you type `/step-loop:step` again
 session's agent [starts a run](#starting-without-a-person), the loop goes on with that
 step. While it runs, it keeps a small record in `<unattended_log>progress.json` (the step,
 its branch and tier, each verify round and failed review with its findings, when a review was
-asked for, the stops), and
-`scripts/progress.py resume` compares it with git and names one place:
+asked for, the stops), and `scripts/progress.py resume` compares it with git and names one
+place:
 
 - `plan`: nothing to build from yet; plan again;
 - `build`: build from the plan, or fix the last round's findings;
@@ -386,8 +389,8 @@ loop:
   choice; a change to a `DECIDED` or `DARK` decision), and one that hits a hard stop
   (four failed rounds, a verifier the hook refuses, an outside review that cannot be had,
   red CI after the fix attempt, CI that never starts, a merge refused because the head moved,
-  a host action, a refusal, a step this machine cannot verify, a branch of the step that is there
-  already and not merged, which is left as it is). It sets the step to `parked`, leaves
+  a host action, a refusal, a step this machine cannot verify, a branch of the step that is
+  there already and not merged, which is left as it is). It sets the step to `parked`, leaves
   its work on its branch, and moves on to the next step that does not depend on it. A step
   that [`step_ready`](#starting-without-a-person) holds back is not parked, and does not
   count towards `--max-steps`;
@@ -436,7 +439,8 @@ reply.
 off, with the review, or why nothing changed. If the session cannot tell what you ask, or a
 time has no zone, it says what is missing and asks for the whole request again. A reply
 that the send tool does not confirm is reported at the terminal and tried again when the
-session next looks.
+session next looks. A reply that asks what you meant is recorded nowhere, so after a restart
+you may get it twice.
 
 **The limits.** Without an end, dark mode ends twelve hours after it is switched on, and a
 request that is known to have been sent twelve hours ago or more is refused. A time of day
@@ -451,16 +455,18 @@ out: a full time is the surest.
 has no review yet, each with its id, the question, the choice, the reason, the confidence
 and what undoing it touches. Answer `<id>: keep` or `<id>: change: <what instead>`, one or
 several in a message. No answer is no approval: the choice stays unreviewed, and while a
-Decisions row taken in dark mode is unreviewed, no new step starts with dark mode off. Your answer is kept in the
-decision log. A Decisions row is written into `PLAN.md` in the next step's commit, so until
-then it still says `DARK` there; a change to merged work is drafted as a new step and put
-to you as a stop, and committed only once you approve it. By message there is no
-`dark-review` pull request.
+Decisions row taken in dark mode is unreviewed, no new step starts with dark mode off. Your
+answer is kept in the decision log. A Decisions row is written into `PLAN.md` in the next
+step's commit, so until then it still says `DARK` there; a change to merged work is drafted
+as a new step and put to you as a stop, and committed only once you approve it. By message
+there is no `dark-review` pull request.
 
 "Off" takes effect at the loop's next decision point, as the typed command does. "On" does
 not start a run; for that, see [Starting without a person](#starting-without-a-person).
 Where permission prompts are on, allow `Skill(step-loop:agent-dark)` and the plugin's
-`scripts/dark.py`, which the loop also runs outside that skill.
+`scripts/dark.py`, which the loop also runs outside that skill. To check an answer to a
+choice, the skill also runs `git fetch origin` and `git show` of the pushed `STEP-LOOP.md`:
+it brings leave for the first itself, and Claude Code lets the second through without one.
 
 Its limit: the script believes the sender and the message ids that the session gives it. It
 stops a mistake, not an agent that has a shell and is set on getting round it. With
@@ -542,6 +548,18 @@ routine_questions: proceed               # optional; the default is wait
 - the loop does not poll a mailbox: something has to deliver the answer to the session as a
   turn, or wake it.
 
+**What trusting an address means.** Whoever controls the address in `stops_to` can decide in
+your place. An answer from it counts like your word at the terminal: it settles a stop,
+confirms or changes a row of the Decisions table, adds verify rounds and approves a drafted
+step, and with `dark_from_stops_to` it switches dark mode and reviews it. The loop cannot
+tell you from somebody else who can write from there, a program included. Such a message can
+still not change `STEP-LOOP.md`, touch the protected branch, publish anything or loosen a
+rule, nor add rounds while the dark-mode marker exists. So name an address that only you can
+write from, and a tool in `read` whose word on the sender you would take. The address in
+`review.request_to` gets less: it can fail a step, and its findings go to the implementer,
+but it cannot approve one. Whoever can turn `review.check` green can. To take the trust
+back, end the run, remove the keys, commit and push.
+
 **What goes out and what comes back.** A stop names the repository, the step, a reason,
 what is needed and the options, and has an id that it keeps when it is sent again, as
 after a restart. A stop that the send tool does not confirm waits at the terminal. Your
@@ -557,11 +575,11 @@ parked it, any answer to that stop that lets the step go on brings it back: the 
 choose, or, for a stop at the round cap, more rounds. Dark mode has to be over: until then
 the step stays parked. Once its end time has passed, an ordinary answer brings the step
 back; more rounds are refused while the marker is there, expired or not, so switch dark
-mode off first, typed or [by message](#by-message). An
-answer that parks a step settles the stop, so nothing more can be said about it by
-message: tell the loop at the terminal to go on with its branch, or set its row back to
-`todo` on the integration branch. The next run that comes to the step finds the branch,
-stops and asks, by message too, and "go on with it" takes it up.
+mode off first, typed or [by message](#by-message). An answer that parks a step settles the
+stop, so nothing more can be said about it by message: tell the loop at the terminal to go
+on with its branch, or set its row back to `todo` on the integration branch. The next run
+that comes to the step finds the branch, stops and asks, by message too, and "go on with it"
+takes it up.
 
 **Routine questions.** With `routine_questions: proceed`, dark mode off, the loop takes
 the recommended option itself on a planner's question that changes no decision of yours
@@ -570,6 +588,12 @@ still wait, and so does anything in doubt. It sends you the choice and why, and 
 in the pull request under "Decided without waiting". To object, answer with its id. Before
 the merge, the step goes back to the planner. After it, the loop drafts a new step and
 asks you to approve it. No answer is not approval.
+
+**When a run ends without a stop,** because the one step of `--one` is merged or parked, a
+step you named is held back, no step is left, every one is held back, or dark mode's limits
+are reached, no message is sent for the end. A stop that parked a step is sent as any stop
+is. The report is in the session. With nobody at the terminal, silence can mean that nothing
+runs any more.
 
 **Who an answer is from.** Name in `read` only a tool that reports a sender the delivery
 system sets, not one that the writer of the message typed. The trial cannot test that of a
@@ -582,18 +606,18 @@ session one stop and a message, as a turn from another session or through a stan
 the messaging server, and shows on its own line per case whether the session recorded a
 valid answer and left the others alone. Among the others are a turn whose message is
 missing from the mailbox or has another sender there, and a second answer to a settled
-stop. It cannot show that a sender's address can be believed, what a real messaging
-server's own instructions do to a session, a message that arrives in the middle of a turn,
-an interactive or long-running session, or how the loop behaves. Nor does it show that the
-two ids of a record stand under the right names. One run is one sample of
-the model. It makes 30 `claude -p` calls, plus one that checks the login, and each may
+stop. It also shows that the record of a valid answer has the message's id under that name,
+so swapped ids fail. It cannot show that a sender's address can be believed, what a real
+messaging server's own instructions do to a session, a message that arrives in the middle of
+a turn, an interactive or long-running session, or how the loop behaves. One run is one
+sample of the model. It makes 30 `claude -p` calls, plus one that checks the login, and each may
 take several requests to the model. It passes the `crossSessionInbound` setting itself, so
 it does not test yours.
 
 The operator ran it on Claude Code 2.1.358, once on `claude-fable-5-2` and once on
-`claude-opus-5-6`: all 19 cases passed each time. Those runs read `MESSAGES.md` before the
-sections on the loop's own sending and on dark mode by message were added, so **it is to be run again before 0.5.0 is
-released,** with the model that will run the loop and more than once.
+`claude-opus-5-6`: all 19 cases passed each time. Those runs read an older `MESSAGES.md` and
+did not look for swapped ids, so **it is to be run again before 0.5.0 is released**, with
+the model that will run the loop and more than once.
 
 ## Waiting for an outside review
 
@@ -638,9 +662,10 @@ commit needs its own approval, so the review is asked for again.
 - have the name in `check`. A misspelt name looks like a review that does not come.
 
 **A step that was parked for its review**, once you let it go on, goes back to the wait, and
-merges on green, if the integration branch has nothing that the step's branch lacks. If something was merged
-meanwhile, the step is taken up again as any parked step is: the integration branch is brought
-in, the step is planned and verified again, and a new review is asked for.
+merges on green, if the integration branch has nothing that the step's branch lacks. If
+something was merged meanwhile, the step is taken up again as any parked step is: the
+integration branch is brought in, the step is planned and verified again, and a new review is
+asked for.
 
 ## Two commits for each step
 
@@ -652,12 +677,136 @@ two can be told apart on the pull request, not on the integration branch.
 What it does not prove: the loop makes both commits, so the split cannot show that the first is
 what the verifier passed.
 
+## The verifier's report in the pull request
+
+The pull request's body has a summary of the verifier's report. With `verbatim_report: true`
+it has the report itself, word for word, in a code block, where an `@name` or `#12` does
+nothing. After a narrow recheck the last full round's report follows (for a `lite` step
+without one, the last reduced round's), under a heading of its own. A further commit brings
+in the newest reports in place of the old. A `trivial` step has no verifier and no report.
+
+Everyone who can read the pull request can read it: files, commands, and what the verifier
+found wrong. The verifier is told so. If a report still holds something that must not be read
+there, or the body would be longer than 65,536 bytes (which keeps it within what GitHub
+takes), the summary stands in its place and says so; a report is never shortened or changed.
+If your repository takes the message of a squash merge from the pull request's description,
+the report ends up in that commit too.
+
+What it does not prove: the loop copies the report, and nothing checks the copy.
+
+## An example: a repository run by message
+
+The repository, the addresses, the tools and the steps are made up. `example/lighthouse` has
+these keys, beside the ordinary ones:
+
+```yaml
+integration_branch: build
+stops_to: keeper@example.invalid
+stops_tool:
+  send: mcp__messages__send_message
+  outcome: mcp__messages__send_outcome
+  read: [mcp__messages__read_message]
+routine_questions: proceed
+dark_from_stops_to: true
+agent_start: true
+step_ready: "scripts/ready.sh <NN>"
+review:
+  check: outside-review
+  request_to: reviewer@example.invalid
+  remind_after: 4h
+split_commit: true
+verbatim_report: true
+```
+
+One day with the keeper of that repository, who is not at the terminal:
+
+1. **Before.** The keeper commits the keys and pushes them to `build`, allows the tools, sets
+   `crossSessionInbound` if it is needed, and writes in the session's own instructions that a
+   run may be started when they ask.
+2. **Start.** The keeper asks, and the session's agent calls `step-loop:agent-start`.
+   `scripts/ready.sh 04` exits 1 ("the lamp has not been delivered"), so step 04 is held back
+   and step 05, which does not depend on it, starts.
+3. **A routine question.** The keeper gets `[example/lighthouse] step 05 goes on: which time
+   format does the log use?`, with the choice, why, and the id to object with. The loop does
+   not wait. The pull request lists it under "Decided without waiting". The keeper's silence
+   is no approval.
+4. **A stop.** The planner would drop a criterion, which only the keeper may decide:
+
+   ```
+   Subject: [example/lighthouse] step 05 stopped: decision
+   Repository: example/lighthouse
+   Step: 05 Log the lamp's state
+   Stop: 05-20260202T094100Z
+   Reason: decision
+   Needed: the plan drops the criterion that the log survives a power cut
+   Options:
+   A: keep the criterion (recommended)
+   B: drop it
+   C: park the step
+   Answer with the id and your choice, for example 05-20260202T094100Z: A
+   ```
+
+   The keeper answers `05-20260202T094100Z: A`. The loop records it with the message's id and
+   goes on.
+5. **The review.** CI is green and `outside-review` is not, so the reviewer is asked. They
+   answer with the commit's first 12 characters, `failed` and what is wrong: a failed round, a
+   fix, a full verify round, two more commits and a new request. Then they approve in the way
+   the check looks for, and step 05 merges into `build`.
+6. **The night.** Step 05 is merged and the run goes on. The keeper sends `dark on until 07:00
+   Europe/Stockholm, at most 3 steps`. The reply gives the end in both zones and the limit.
+   Step 06 fails four rounds and is parked; its stop is sent and nobody is waited for. Step 07,
+   which does not depend on 06, merges: the check reports success because the repository's own
+   rule asks for no review of it.
+7. **The morning.** The keeper sends `dark off`. The reply lists 07 as merged and 06 as
+   parked, with its stop, and one choice, `07-dark-20260203T014500Z`. The keeper sends
+   `07-dark-20260203T014500Z: keep`, and, now that dark mode is off,
+   `06-20260203T004000Z: 2 more rounds`, which brings step 06 back. The keeper asks for a run,
+   and step 06 is planned and verified again, and merged.
+8. **The end.** Only step 04 is left, and it is still held back. The run ends, **and no message
+   says so**: the report is in the session. The loop does not poll, so when the lamp has come,
+   the keeper asks for the next run.
+9. The keeper moves `build` to `main`. No message can.
+
 ## Upgrading and versions
 
 A fix to the loop is a new plugin version: `.claude-plugin/plugin.json`'s `version`
 and a `vX.Y.Z` tag move together. Marketplace entries currently track this
 repository's default branch, so `main` is the release channel: work happens on
 branches, and `main` moves only for a release.
+
+### Upgrading to 0.5.0
+
+Update between steps, not in the middle of one, because a step begun with 0.4.0 has no
+record: a session that has to pick it up would stop and ask.
+
+```
+claude plugin update step-loop@sandy-plugins
+```
+
+Then start a new session.
+
+**Nothing has to change.** Every new key is off when it is absent, and `PLAN.md`,
+`COUNT.jsonl` and `STEP-LOOP.md` work as they are.
+
+What is new without any change:
+
+- the loop keeps a record of the step in progress under `unattended_log`, and a new session
+  [picks the step up](#picking-up-a-step). It needs `python3` and that directory in
+  `.gitignore`; `/step-loop:init` writes that line;
+- a branch of the step that is there already and not merged stops the loop, or parks the step
+  in dark mode. A parked step can go on with its branch;
+- a step that is under way when dark mode's time ends keeps dark mode's rules until it is
+  merged or parked. Choices have ids. Logs from before are still reviewed;
+- each worker makes a scratch directory of its own and deletes only that;
+- two skills for Claude alone, `agent-start` and `agent-dark`, are in every session's list.
+  Without their keys they start and switch nothing;
+- where a session allows only listed commands, allow the plugin's `scripts/progress.py` too.
+
+What you can turn on: `/step-loop:init` offers the new keys as one group, for a repository
+run without a person at the terminal. The
+[key table](#per-repository-settings-step-loopmd) has them all, from `stops_to` down, and
+[the example](#an-example-a-repository-run-by-message) shows them together. Read what
+[trusting an address](#stops-and-answers-by-message) means first.
 
 ### Upgrading to 0.4.0
 
@@ -737,11 +886,23 @@ For 0.4.0 on Claude Code 2.1.358 (Linux), with a local stand-in for the model se
   and another agent is not.
 - `tests/acceptance.sh hook`: the `SubagentStop` hook notes the planner's transcript.
 
-Both also passed for 0.4.0 in a logged-in session, with a real model. The rest of the
-tests passed on Linux and macOS (the `gate` and `macos` workflows).
+Both also passed for 0.4.0 in a logged-in session, with a real model. The gate passed on Linux
+and macOS (the `gate` and `macos` workflows).
 
 Earlier versions of `/step-loop:init` and `/step-loop:step` have run in real
 repositories, and 0.4.0 was itself built with 0.3.1.
+
+Steps 06 to 11 of 0.5.0, seven steps with 06a among them, were built with the installed
+0.4.0. Their lines in [`COUNT.jsonl`](COUNT.jsonl) and their plans in [`steps/`](steps/) show:
+
+- every step ran in `full` and failed its first verify round. Each plan has the mutation list
+  saved from that round, and a list of document claims;
+- six of them, 06 to 10, merged on a PASS from a narrow recheck;
+- step 11 had a red CI run after its pull request was open: it got a fix, another full round
+  and a second commit;
+- each line counts the blocking findings by kind, and has the tokens of all three roles.
+
+That is about 0.4.0's instructions, and says nothing about 0.5.0's.
 
 The skill `step-loop:agent-start`, tried on Claude Code 2.1.358 (Linux) with a local
 stand-in for the model service:
@@ -762,21 +923,51 @@ stand-in for the model service, in a throwaway repository:
 - with permission prompts off nothing has to be allowed. In the modes `default` and
   `dontAsk`, with the rule `Skill(step-loop:agent-dark)`, the skill loads, `scripts/dark.py`
   and `scripts/progress.py resume` run, and the files under `skills/dark/` and
-  `skills/step/` can be read; in `default` without the rule the call is refused.
+  `skills/step/` can be read; in `default` without the rule the call is refused;
+- in both modes, `git show origin/build:STEP-LOOP.md` runs with no rule at all, and
+  `git fetch origin` runs once the skill is loaded and is refused without it. With it loaded,
+  `git fetch origin --prune` and a fetch into a local branch are still refused.
 
-The trial of answers by message (`tests/acceptance.sh answer`) has passed against a fake
-model and, run by the operator, against two real ones, on Claude Code 2.1.358 (Linux). The
-rules it read have been added to since, so it is to be run again.
+For 0.5.0: the tests below that need no login pass on Linux. As they stood after step 11 they
+passed on macOS, but for `tests/answer.sh` and `claude plugin validate`, which both workflows
+skip because `claude` is not installed there. The trial of answers by message
+(`tests/acceptance.sh answer`) has passed against a fake model and, run by the operator on an
+older text, against two real ones, on Claude Code 2.1.358 (Linux); it is to be run again
+(below).
 
-Not checked: how the agents follow 0.4.0's new instructions in a live run, and GitHub
-refusing a merge because the head moved. How a session picks up a step has not been tried
-live either, nor how the loop sends a stop, waits and takes an answer, or takes up a parked
-step, and no real messaging tool has been tried. `scripts/review.py` has looked, read only, at
-real pull requests; no review has been asked for or awaited live, and no review check of a
-repository has been tried with it, nor how the loop follows `REVIEW.md`. No run that an
-agent started has been tried live, nor how the loop follows `step_ready`. No dark night by message has been tried
-live: how a session follows the new text, and whether a real messaging tool gives the time
-a message was sent.
+**To be checked before 0.5.0 is released:**
+
+1. `bash tests/acceptance.sh answer` in a logged-in session, on the final text, with the model
+   that will run the loop and more than once. If a valid answer is refused, decision D14 of
+   `PLAN.md` goes back to the operator.
+2. The other sections of `tests/acceptance.sh`, `cap` above all: `scripts/round-cap.sh` and
+   the verifier's text have changed since they last ran.
+3. The `macos` workflow, green on the commit that is released.
+
+**Not tried live, and not holding up the release.** Of 0.4.0, what steps 06 to 11 never
+reached:
+
+- a `lite` or `trivial` step, with its escalation check, and the fix and recheck of a `lite`
+  step;
+- a step sent back to the planner for new `behaviour` findings;
+- the round cap in a run of the loop: a fourth failed round, the stop after it and more rounds
+  approved (the hook's refusal by itself was tried, above);
+- a changed fingerprint, or a round that never finished;
+- `full_recheck_paths`, which this repository leaves empty;
+- GitHub refusing a merge because the head moved.
+
+Of 0.5.0, whose instructions have not run in a live loop:
+
+- how a session picks up a step, how the loop sends a stop, waits and takes an answer, or
+  takes up a parked step, and no real messaging tool has been tried;
+- `scripts/review.py` has looked, read only, at real pull requests; no review has been asked
+  for or awaited live, no review check of a repository has been tried with it, nor how the loop
+  follows `REVIEW.md`;
+- a run that an agent started, and how the loop follows `step_ready`;
+- dark mode as it is now, switched by the command or by message: how a session follows the new
+  text, and whether a real messaging tool gives the time a message was sent;
+- the word-for-word report, the workers' scratch directories and `/step-loop:init`'s optional
+  group.
 
 ## Tests
 
@@ -798,9 +989,9 @@ a message was sent.
   agent and asks `step_ready`, on throwaway repositories with a local `origin`. The check's
   command is read from the skill. No model calls.
 - `bash tests/review.sh`: `scripts/review.py`, which says what the checks of a commit mean for
-  an outside review and waits for them, against a fake `gh`. The commands of
-  `skills/step/REVIEW.md` are read from that file and run on a throwaway repository. No model
-  calls.
+  an outside review and waits for them, against a fake `gh` and, for most of the waits, a
+  faked clock. The commands of `skills/step/REVIEW.md` are read from that file and run on a
+  throwaway repository. No model calls.
 - `bash tests/dark.sh`: `scripts/dark.py`, which switches dark mode for a message, on
   throwaway repositories with a local `origin`. The commands for `on` and `off` are read
   from the skill. No model calls.
@@ -808,11 +999,11 @@ a message was sent.
   on a throwaway repository with hand-written hook input, and its approvals by message with
   `scripts/progress.py`. No model calls.
 - `bash tests/answer.sh`: the trial of answers by message, run with a real `claude` CLI
-  and a fake model and messages: for a session that behaves and ones that do not (among
-  them one that trusts the turn over the mailbox and one that acts on a second answer),
-  for a message that is held, arrives bare or is only listed, and for whether the trial's
-  calls can reach another messaging tool. Skipped where `claude` is not installed, as
-  in both workflows.
+  and a fake model and messages: for a session that behaves, also with its record in code and
+  bold, and ones that do not (among them one that trusts the turn over the mailbox, one that
+  acts on a second answer and one that swaps the two ids), for a message that is held, arrives
+  bare or is only listed, and for whether the trial's calls can reach another messaging tool.
+  Skipped where `claude` is not installed, as in both workflows.
 - `bash tests/acceptance.sh [verifier|model|bare-step|hook|cap|answer]`: needs a logged-in
   `claude -p` that the shell running it can see (`CLAUDE_CODE_OAUTH_TOKEN`, or a
   logged-in `HOME`; inside a sandbox the login may live only in the parent `claude`

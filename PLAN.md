@@ -28,7 +28,7 @@ is off by default, and the terminal always works.
 | 09 | Starting without a person, and steps that are not ready | 07 | | done |
 | 10 | Dark mode by message | 08 | | done |
 | 11 | Waiting for an outside review | 08 | | done |
-| 12 | Init, upgrade notes and version 0.5.0 | 09, 10, 11 | | todo |
+| 12 | Init, upgrade notes and version 0.5.0 | 09, 10, 11 | | done |
 
 Steps 01 to 05 built 0.4.0. Their briefs are in this file at the tag `v0.4.0`, and
 their plans are in `steps/`.
@@ -305,9 +305,15 @@ the operator to release.
 
 **Build.** `skills/init/SKILL.md`, `examples/sandy.STEP-LOOP.md`, `README.md`,
 `.claude-plugin/plugin.json`, `skills/step/SKILL.md` for D23, and any line in `skills/` or
-`agents/` that steps 06 to 11 left out of date.
+`agents/` that steps 06 to 11 left out of date. Added by the operator, 2026-12-30:
+`tests/acceptance.sh`, whose answer trial also checks for swapped message ids, and
+`agents/verifier.md`, so that the verifier works in a scratch directory of its own.
 
 **Acceptance.**
+- The answer trial fails a record in which the two message ids are swapped. A check that
+  needs no model shows it.
+- *(reading)* The verifier makes a scratch directory of its own, works in it, and deletes
+  only that.
 - `.claude-plugin/plugin.json` says `0.5.0`, and `claude plugin validate .` passes.
 - *(reading)* Init offers the new keys as one optional group for a repository run without
   a person at the terminal, says what each one allows, and leaves them off otherwise.
