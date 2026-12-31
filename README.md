@@ -12,7 +12,8 @@ alone moves the protected branch.
 The loop merges pull requests, so it is opt-in: install it in a repository on
 purpose, and run `/step-loop:init` there before the first `/step-loop:step`.
 
-> The commands are `/step-loop:init`, `/step-loop:step` and `/step-loop:dark`, with a **colon**.
+> The commands are `/step-loop:init`, `/step-loop:step`, `/step-loop:dark` and
+> `/step-loop:whats-new`, with a **colon**.
 > `/step-loop/init` does nothing, and Claude cannot start these skills for you. With
 > `agent_start` set, it can start a run [through another skill](#starting-without-a-person),
 > and with `dark_from_stops_to` set, switch dark mode [for a message of yours](#by-message).
@@ -33,9 +34,10 @@ Then, in the repository:
 /step-loop:step 06 --one        # run step 06 only
 /step-loop:dark on --until 07:00   # going away: decide, record, park, keep going
 /step-loop:dark off             # back: review what was decided, one at a time
+/step-loop:whats-new            # after an update: what is new, and what to change
 ```
 
-Those three skills run only when you type them; Claude does not start them on its own. Two
+Those four skills run only when you type them; Claude does not start them on its own. Two
 more are for Claude alone: `step-loop:agent-start`, which works only with `agent_start: true`
 (see [Starting without a person](#starting-without-a-person)), and `step-loop:agent-dark`, which
 acts on your messages about dark mode, and switches it only with `dark_from_stops_to: true`
@@ -48,6 +50,7 @@ acts on your messages about dark mode, and switches it only with `dark_from_stop
 | Skill | `/step-loop:step` | The orchestrator. Dispatches the three agents, fingerprints the tree around the verifier, sweeps leftover processes, commits, opens the pull request, waits for CI, merges. With `review` set, asks for an outside review and waits for it. With `stops_to` set, sends each stop, and word that a run has ended, by message too. Never plans, implements or verifies itself. |
 | Skill | `/step-loop:dark` | `on`, `off` or `status`. Dark mode, for when the operator is away; `off` reviews what was decided. |
 | Skill | `/step-loop:init` | Inspects the repository, asks what it cannot work out, writes `STEP-LOOP.md`, and a `PLAN.md` skeleton, `COUNT.jsonl` and `steps/` if missing. |
+| Skill | `/step-loop:whats-new` | For after an update of the plugin. Shows what is new since the version `STEP-LOOP.md` was last set up for, checks what has to be put right, and offers changes one at a time. Does not update the plugin, and commits nothing. |
 | Skill | `step-loop:agent-start` | How the session's own agent starts a run, or goes on with a step in progress, where `agent_start: true`. It runs the loop of `/step-loop:step` from the same text. Nobody types it. |
 | Skill | `step-loop:agent-dark` | What the session does with a message from `stops_to` about dark mode: switches it on or off, sends the review and takes your answers. Nobody types it. |
 | Agent | `step-loop:planner` | Writes `steps/NN-<slug>.md`. Changes nothing else. |
@@ -61,15 +64,17 @@ acts on your messages about dark mode, and switches it only with `dark_from_stop
 | Script | `scripts/review.py` | Says what the checks of a commit mean where `review` is set, and waits for them. |
 | Script | `scripts/start.py` | Checks that `agent_start` allows a start, and asks `step_ready` whether a step can start. |
 | Script | `scripts/dark.py` | Writes and removes the dark-mode marker for a message, where `dark_from_stops_to` allows it, and remembers the requests, so that each message works once. |
+| Script | `scripts/whats-new.py` | Compares `set_up_for` with the installed version, and prints the upgrade notes between the two from the installed README. |
 
 ## Per-repository settings: `STEP-LOOP.md`
 
 Everything specific to a repository lives in one file at its root, written by
-`/step-loop:init` and owned by the operator. The skill and the agents read it; none
-of them writes it.
+`/step-loop:init` and owned by the operator. The loop's skill and the agents read it; none
+of them writes it. `/step-loop:whats-new` writes there only what you accept.
 
 | Key | Meaning |
 |---|---|
+| `set_up_for` | The plugin version this file was last set up for, written by `/step-loop:init` and `/step-loop:whats-new`. Only the latter goes by it; the loop works the same without it. |
 | `gate` | The command that runs every test. Must pass before the run and after every step. |
 | `focused_test` | Optional narrower form, used while working and for mutation probes. |
 | `integration_branch` | Where steps are merged (e.g. `build`). |
@@ -367,10 +372,11 @@ still runs, the lines are not checked, tokens are `null` and no progress is reco
 round cap needs it only to record an approval that came by message. `scripts/start.py` needs
 it too: without it a run cannot be started by the agent, and with `step_ready` set the loop
 stops. `scripts/dark.py` needs it as well: without it dark mode cannot be switched by
-message. With `review` set, nothing merges without it, since `scripts/review.py` needs it. A
-session that allows only listed commands has to allow `scripts/progress.py` as well as
-`count.py`, `start.py` where `step_ready` is set, `dark.py` where `dark_from_stops_to` is
-`true`, and `review.py` and `round-cap.sh` where `review` is set.
+message. `/step-loop:whats-new` needs it too, and stops without it. With `review` set,
+nothing merges without it, since `scripts/review.py` needs it. A session that allows only
+listed commands has to allow `scripts/progress.py` as well as `count.py`, `start.py` where
+`step_ready` is set, `dark.py` where `dark_from_stops_to` is `true`, and `review.py` and
+`round-cap.sh` where `review` is set.
 
 ## Dark mode
 
@@ -787,6 +793,38 @@ and a `vX.Y.Z` tag move together. Marketplace entries currently track this
 repository's default branch, so `main` is the release channel: work happens on
 branches, and `main` moves only for a release.
 
+After an update, start a new session and type `/step-loop:whats-new` in each repository that
+uses the loop. It shows the notes below for every version after the one in `set_up_for`, says
+what happens by itself and what is there but off, checks what has to be put right, and offers
+changes one at a time. It writes only what you accept, and leaves the commit to you. While a
+step is in progress, or a tracked file has changes that are not committed, it changes nothing.
+What you turn down is not offered again once you let it bring `set_up_for` up to date. Each
+version from 0.4.0 on has a section here, and the command reads them from the installed plugin.
+
+### Upgrading to 0.5.1
+
+Update between steps, not in the middle of one:
+
+```
+claude plugin update step-loop@sandy-plugins
+```
+
+Then start a new session.
+
+**Nothing has to change.** The loop does what 0.5.0 does.
+
+What is new without any change:
+
+- `/step-loop:whats-new`, which you type after an update to see what is new for a repository;
+- a line `set_up_for`, the plugin version a `STEP-LOOP.md` was last set up for, which
+  `/step-loop:init` writes in a new one.
+
+Nothing new can be turned on.
+
+What to do: type `/step-loop:whats-new` once in each repository that uses the loop. A
+`STEP-LOOP.md` from before 0.5.1 has no `set_up_for` line, so the command asks which version to
+start from, and writes the line at the end if you say yes.
+
 ### Upgrading to 0.5.0
 
 Update between steps, not in the middle of one, because a step begun with 0.4.0 has no
@@ -816,7 +854,8 @@ What is new without any change:
 - where a session allows only listed commands, allow the plugin's `scripts/progress.py` too.
 
 What you can turn on: `/step-loop:init` offers the new keys as one group, for a repository
-run without a person at the terminal. The
+run without a person at the terminal, and `/step-loop:whats-new`, from 0.5.1, offers them one
+change at a time. The
 [key table](#per-repository-settings-step-loopmd) has them all, from `stops_to` down, and
 [the example](#an-example-a-repository-run-by-message) shows them together. Read what
 [trusting an address](#stops-and-answers-by-message) means first.
@@ -845,8 +884,8 @@ What is new without any change:
 - new lines in `COUNT.jsonl` have version 2, even where `PLAN.md` describes
   version 1.
 
-What to change. `/step-loop:init` proposes the first two; commit them to the
-integration branch.
+What to change. `/step-loop:init` and, from 0.5.1, `/step-loop:whats-new` propose the first
+two; commit them to the integration branch.
 
 1. Take Markdown that is the product out of `trivial_paths` (without the key, the
    default is `["*.md", "docs/**"]`). If it is in `docs_that_move`, name it in
@@ -941,15 +980,30 @@ stand-in for the model service, in a throwaway repository:
   `git fetch origin` runs once the skill is loaded and is refused without it. With it loaded,
   `git fetch origin --prune` and a fetch into a local branch are still refused.
 
-For 0.5.0, at commit `d110cde`, since which only this README has changed:
+For 0.5.0, at commit `d110cde`; until its release only this README changed after that:
 
 - The operator ran every section of `tests/acceptance.sh` in a logged-in session, with real
   models, and all of them passed: `answer` once on `claude-fable-5-2` and once on
   `claude-opus-5-6`, and `cap`, `hook`, `verifier`, `model` and `bare-step` once each on the
   default model. One run is one sample.
-- The tests below that need no login passed on Linux and macOS. `tests/answer.sh` and
+- The tests below that need no login passed on Linux and macOS (`tests/whats-new.sh` is newer,
+  and was not among them). `tests/answer.sh` and
   `claude plugin validate` ran on Linux only, since both workflows skip them: `claude` is not
   installed there.
+
+0.5.1 adds `/step-loop:whats-new` with its script, the line `set_up_for` that `/step-loop:init`
+writes, and a word in `agent-start`. Nothing in `skills/step/`, `skills/dark/`,
+`skills/agent-dark/`, `agents/`, `hooks/` or the scripts that were there has changed since
+`d110cde`, and the operator's trials were not run again.
+
+The skill `/step-loop:whats-new`, tried on Claude Code 2.1.358 (Linux) with a local stand-in
+for the model service, in a throwaway repository:
+
+- typed as the prompt of `claude -p`, it loads with the plugin's path filled in. It is not in
+  the model's list of skills, and the Skill tool refuses `step-loop:whats-new`;
+- with permission prompts off `scripts/whats-new.py` and `scripts/progress.py resume` run,
+  and `skills/init/SKILL.md` can be read. In the mode `default`, with no rules, each of the
+  three needs approval.
 
 **Not tried live, and not holding up the release.** Of 0.4.0, what steps 06 to 11 never
 reached:
@@ -977,6 +1031,12 @@ Of 0.5.0, whose instructions have not run in a live loop:
   text, and whether a real messaging tool gives the time a message was sent;
 - the word-for-word report, the workers' scratch directories and `/step-loop:init`'s optional
   group.
+
+Of 0.5.1:
+
+- how a session follows `/step-loop:whats-new`: what it tells, proposes, checks, offers and
+  writes;
+- `/step-loop:init`'s `set_up_for` line, and what init now says of it in a revision.
 
 ## Tests
 
@@ -1007,6 +1067,9 @@ Of 0.5.0, whose instructions have not run in a live loop:
 - `bash tests/round-cap.sh`: `scripts/round-cap.sh`, run through the hook's command,
   on a throwaway repository with hand-written hook input, and its approvals by message with
   `scripts/progress.py`. No model calls.
+- `bash tests/whats-new.sh`: `scripts/whats-new.py`, which picks the upgrade notes to show,
+  on a made-up plugin and repository, and on this README, with the line as init's form has it.
+  No model calls.
 - `bash tests/answer.sh`: the trial of answers by message, run with a real `claude` CLI
   and a fake model and messages: for a session that behaves, also with its record in code and
   bold, and ones that do not (among them one that trusts the turn over the mailbox, one that

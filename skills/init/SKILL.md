@@ -1,6 +1,6 @@
 ---
 name: init
-description: Set up the step-loop build loop in this repository. Inspects the repository, asks the operator what it cannot work out, and writes STEP-LOOP.md (the loop's per-repository settings) plus a PLAN.md skeleton, COUNT.jsonl and steps/ if they are missing. Run once per repository, or again to revise the settings.
+description: Set up the step-loop build loop in this repository. Inspects the repository, asks the operator what it cannot work out, and writes STEP-LOOP.md (the loop's per-repository settings) plus a PLAN.md skeleton, COUNT.jsonl and steps/ if they are missing. Run once per repository, or again to revise the settings; after an update of the plugin there is /step-loop:whats-new.
 argument-hint: "[--revise]"
 disable-model-invocation: true
 ---
@@ -18,8 +18,10 @@ Two rules hold throughout:
 - **Never overwrite an existing file without the operator's say-so.** If
   `STEP-LOOP.md` exists, this is a revision: show the operator what you would
   change, including each key that the form in Part 3 has and the file lacks, and
-  write only what they accept. If `PLAN.md` exists, never rewrite it; at most add a
-  missing section the operator agrees to.
+  write only what they accept. If its `set_up_for` is missing or older than this plugin,
+  say first that `/step-loop:whats-new` shows what is new since, and no longer does once a
+  revision has brought the line up to date. If `PLAN.md` exists, never rewrite it; at most
+  add a missing section the operator agrees to.
 
 ## Part 1. Inspect the repository
 
@@ -158,6 +160,7 @@ Write nothing specific to another repository.
 # step-loop settings for this repository. This is the operator's file: no step,
 # and no agent of the loop, edits it. /step-loop:step stops if it changes during a run.
 step_loop: 1
+set_up_for: 1.2.3                # the plugin version this file was last set up for
 gate: "make check"
 focused_test: ""                 # e.g. "pytest <files>"; "" if none
 integration_branch: build
@@ -215,6 +218,13 @@ Sandbox rules and platform caveats are short bullets, each stating the rule and,
 where it is not obvious, why. Host commands the operator needs for a known sandbox
 problem (a checkout that fails on a read-only file, say) go under "Sandbox rules"
 with the exact command.
+
+#### The line `set_up_for`
+
+The version of this plugin that the file was last set up for: `version` in
+`${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json`, on one line below `step_loop`.
+`/step-loop:whats-new` begins there, and nothing in the loop needs it. In a revision, write it
+last, and like any other change only if the operator accepts it.
 
 #### The optional group: running without a person at the terminal
 

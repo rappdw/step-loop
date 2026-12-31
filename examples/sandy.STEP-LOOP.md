@@ -2,6 +2,7 @@
 # step-loop settings for this repository. This is the operator's file: no step,
 # and no agent of the loop, edits it. /step-loop:step stops if it changes during a run.
 step_loop: 1
+set_up_for: 0.5.1                # the plugin version this file was last set up for
 gate: "bash test/run-tests.sh --host-only"
 focused_test: "bash test/run-tests.sh --only host --sections '<sections>'"
 integration_branch: build

@@ -20,7 +20,7 @@ allowed-tools:
 3. Read `${CLAUDE_PLUGIN_ROOT}/skills/step/SKILL.md` to its end and follow it as if the
    operator had typed `/step-loop:step $ARGUMENTS`. Its front matter keeps the command for
    people; `agent_start` is the operator's leave for this way, and only this one. Never call
-   `step`, `dark` or `init` with the Skill tool.
+   `step`, `dark`, `init` or `whats-new` with the Skill tool.
 4. That file is read as it is, so fill in yourself: the arguments (`\$ARGUMENTS`) are
    `$ARGUMENTS`; `CLAUDE_PLUGIN_ROOT` is `${CLAUDE_PLUGIN_ROOT}`; `CLAUDE_SKILL_DIR` is
    `${CLAUDE_PLUGIN_ROOT}/skills/step`. The same goes for `MESSAGES.md` and `REVIEW.md`.
