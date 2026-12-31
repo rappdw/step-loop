@@ -6,7 +6,8 @@ disable-model-invocation: true
 
 You show the operator what has changed in the step-loop plugin since this repository was last
 set up for it, and write only the changes they accept. Do not update the plugin, and never
-commit or push: that is theirs to do.
+commit or push: that is theirs to do. Before you give a reason that rests on how the loop, the
+gate or a test behaves, look it up in the file that decides it.
 
 1. **Which versions.** Run
 
@@ -33,8 +34,9 @@ commit or push: that is theirs to do.
    older one brought, say only how it is now. Say it if a line `no notes for:` is there. A link
    `#...` in the notes leads into the README that `in:` names.
 3. **Check** what the notes ask of a repository, here and only by reading: for the line in
-   `.gitignore`, say, whether `git check-ignore -q <unattended_log>DARK` succeeds. Report what
-   is not right, and in one line what you cannot see from here.
+   `.gitignore`, say, whether `git check-ignore -q <unattended_log>/DARK` succeeds (right with
+   or without a `/` at the end of the setting). Report what is not right, and in one line what
+   you cannot see from here.
 4. **Is a step in progress?** Run
    `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/progress.py" resume`. If its first line is not
    `place: none`, or a run of the loop is going on in this session, change nothing, offer

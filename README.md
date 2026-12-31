@@ -878,7 +878,8 @@ What is new without any change:
 
 - a hook refuses a fifth verifier after four failed rounds;
 - a fix to tests or documents alone gets a narrow recheck, on which the step may
-  merge;
+  merge. Documents here are what `trivial_paths` and `docs_that_move` name, and `steps/`:
+  instructions for agents that are in none of these do not count, although they are Markdown;
 - a `lite` step that fails on `test` or `doc` findings alone is fixed and stays
   `lite`;
 - new lines in `COUNT.jsonl` have version 2, even where `PLAN.md` describes
@@ -1005,6 +1006,16 @@ for the model service, in a throwaway repository:
   and `skills/init/SKILL.md` can be read. In the mode `default`, with no rules, each of the
   three needs approval.
 
+The operator also typed `/step-loop:whats-new` in a logged-in session, with a real model, with
+this checkout at commit `79c185a` loaded by `--plugin-dir`, on a copy of this repository whose
+`STEP-LOOP.md` had no `set_up_for` line, and went through it once to the end. It said that the
+line was missing, proposed 0.0.0 with its reason, told what is new over the three versions,
+checked the repository by reading, looked for a step in progress (there was none), offered one
+change at a time, wrote only what was accepted (one key and, last, the version line), showed the
+diff, and committed and pushed nothing. As reasons for what it recommended it gave some facts
+about the loop and the tests that were wrong. The skill has been changed since, and the changed
+text has not been tried live.
+
 **Not tried live, and not holding up the release.** Of 0.4.0, what steps 06 to 11 never
 reached:
 
@@ -1034,8 +1045,9 @@ Of 0.5.0, whose instructions have not run in a live loop:
 
 Of 0.5.1:
 
-- how a session follows `/step-loop:whats-new`: what it tells, proposes, checks, offers and
-  writes;
+- `/step-loop:whats-new` with a file that has the `set_up_for` line, with a plugin older than
+  the one recorded there, with a key of the optional group that is accepted, and with a step in
+  progress; nor the text of the skill as changed since the operator's run;
 - `/step-loop:init`'s `set_up_for` line, and what init now says of it in a revision.
 
 ## Tests

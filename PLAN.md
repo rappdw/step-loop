@@ -32,7 +32,7 @@ after an update of the plugin, what is new for a repository.
 | 12 | Init, upgrade notes and version 0.5.0 | 09, 10, 11 | | done |
 | 12a | A message when a run ends | 12 | | done |
 | 13 | `/step-loop:whats-new` and version 0.5.1 | 12a | | done |
-| 13a | What the first live try of whats-new showed | 13 | lite | todo |
+| 13a | What the first live try of whats-new showed | 13 | lite | done |
 
 Steps 01 to 05 built 0.4.0. Their briefs are in this file at the tag `v0.4.0`, and
 their plans are in `steps/`. Steps 06 to 12a built 0.5.0.
