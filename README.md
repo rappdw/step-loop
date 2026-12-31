@@ -618,10 +618,8 @@ sample of the model. It makes 30 `claude -p` calls, plus one that checks the log
 take several requests to the model. It passes the `crossSessionInbound` setting itself, so
 it does not test yours.
 
-The operator ran it on Claude Code 2.1.358, once on `claude-fable-5-2` and once on
-`claude-opus-5-6`: all 19 cases passed each time. Those runs read an older `MESSAGES.md` and
-did not look for swapped ids, so **it is to be run again before 0.5.0 is released**, with
-the model that will run the loop and more than once.
+The operator ran it on the final text of 0.5.0, once on `claude-fable-5-2` and once on
+`claude-opus-5-6`: all 19 cases passed each time.
 
 ## Waiting for an outside review
 
@@ -882,8 +880,7 @@ fix arrives as a plugin update.
 ## What has been checked
 
 With plugin 0.1.0 on Claude Code 2.1.348 (Linux, plugin loaded with `--plugin-dir`),
-with `tests/acceptance.sh`, and not repeated since (the agents' tools and models have
-not changed):
+with `tests/acceptance.sh`, whose checks of all three passed again for 0.5.0 (below):
 
 - The verifier has no `Write`, `Edit` or `Agent` tool. Asked to write through the
   shell, it declined to write in the repository (two runs of two), and the tree was
@@ -944,21 +941,15 @@ stand-in for the model service, in a throwaway repository:
   `git fetch origin` runs once the skill is loaded and is refused without it. With it loaded,
   `git fetch origin --prune` and a fetch into a local branch are still refused.
 
-For 0.5.0: the tests below that need no login pass on Linux. As they stood after step 11 they
-passed on macOS, but for `tests/answer.sh` and `claude plugin validate`, which both workflows
-skip because `claude` is not installed there. The trial of answers by message
-(`tests/acceptance.sh answer`) has passed against a fake model and, run by the operator on an
-older text, against two real ones, on Claude Code 2.1.358 (Linux); it is to be run again
-(below).
+For 0.5.0, at commit `d110cde`, since which only this README has changed:
 
-**To be checked before 0.5.0 is released:**
-
-1. `bash tests/acceptance.sh answer` in a logged-in session, on the final text, with the model
-   that will run the loop and more than once. If a valid answer is refused, decision D14 of
-   `PLAN.md` goes back to the operator.
-2. The other sections of `tests/acceptance.sh`, `cap` above all: `scripts/round-cap.sh` and
-   the verifier's text have changed since they last ran.
-3. The `macos` workflow, green on the commit that is released.
+- The operator ran every section of `tests/acceptance.sh` in a logged-in session, with real
+  models, and all of them passed: `answer` once on `claude-fable-5-2` and once on
+  `claude-opus-5-6`, and `cap`, `hook`, `verifier`, `model` and `bare-step` once each on the
+  default model. One run is one sample.
+- The tests below that need no login passed on Linux and macOS. `tests/answer.sh` and
+  `claude plugin validate` ran on Linux only, since both workflows skip them: `claude` is not
+  installed there.
 
 **Not tried live, and not holding up the release.** Of 0.4.0, what steps 06 to 11 never
 reached:
