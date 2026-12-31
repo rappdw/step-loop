@@ -32,6 +32,7 @@ after an update of the plugin, what is new for a repository.
 | 12 | Init, upgrade notes and version 0.5.0 | 09, 10, 11 | | done |
 | 12a | A message when a run ends | 12 | | done |
 | 13 | `/step-loop:whats-new` and version 0.5.1 | 12a | | done |
+| 13a | What the first live try of whats-new showed | 13 | lite | todo |
 
 Steps 01 to 05 built 0.4.0. Their briefs are in this file at the tag `v0.4.0`, and
 their plans are in `steps/`. Steps 06 to 12a built 0.5.0.
@@ -405,3 +406,29 @@ skills need), `README.md`, `.claude-plugin/plugin.json`, and `examples/` if the 
 - *(reading)* The README has the command, the version line and "Upgrading to 0.5.1", and "What
   has been checked" is true for 0.5.1: it says at which commit the operator's trials ran and
   that the new skill has not been tried live.
+
+## Step 13a: What the first live try of whats-new showed
+
+**Goal.** Three small things are put right before 0.5.1 is released: two that the operator's
+live try of `/step-loop:whats-new` showed, and one that step 13's verifier noted.
+
+The command worked to the end: it asked for the version, told what is new, checked, offered one
+change at a time, wrote the two accepted lines, the version line last, and committed nothing.
+But it gave wrong facts as reasons: that a reworded skill file may merge on a narrow recheck,
+and that no test reads the real README.
+
+**Build.** `skills/whats-new/SKILL.md` and `README.md`. No other file, and no more than a few
+sentences.
+
+**Acceptance.**
+- *(reading)* The new skill says that a reason about how the loop, the gate or a test behaves
+  is looked up in the file that decides it before it is given.
+- *(reading)* The README's notes for 0.4.0 say which documents a fix may touch and still get a
+  narrow recheck: those in `trivial_paths` and `docs_that_move`. Instructions for agents that
+  are in neither do not count, although they are Markdown.
+- *(reading)* The skill's check of `.gitignore` is right for an `unattended_log` without a slash
+  at its end too.
+- *(reading)* "What has been checked" says what the live try covered, on which commit, and what
+  it did not: a file that has the version line, an older plugin, a key of the optional group
+  that is accepted, and a step in progress.
+- `tests/whats-new.sh` passes unchanged.
