@@ -1,4 +1,4 @@
-# step-loop 0.5.0: build plan
+# step-loop 0.5: build plan
 
 The plan `/step-loop:step` runs. Each step below is a brief: what must be true when
 the step is done. How to build it is the planner's job, written to
@@ -9,7 +9,8 @@ plans, a second implements, a third verifies without having seen the second's ac
 Version 0.5.0 lets it run where nobody sits at the terminal. Stops go out and answers
 come back by message, a run can be started and picked up again by the session's own
 agent, and a pull request can wait for a review from outside the loop. Everything new
-is off by default, and the terminal always works.
+is off by default, and the terminal always works. Version 0.5.1 adds a command that shows,
+after an update of the plugin, what is new for a repository.
 
 ## Status
 
@@ -30,9 +31,10 @@ is off by default, and the terminal always works.
 | 11 | Waiting for an outside review | 08 | | done |
 | 12 | Init, upgrade notes and version 0.5.0 | 09, 10, 11 | | done |
 | 12a | A message when a run ends | 12 | | done |
+| 13 | `/step-loop:whats-new` and version 0.5.1 | 12a | | todo |
 
 Steps 01 to 05 built 0.4.0. Their briefs are in this file at the tag `v0.4.0`, and
-their plans are in `steps/`.
+their plans are in `steps/`. Steps 06 to 12a built 0.5.0.
 
 Tier is `full` (the default, if empty), `lite` (the implementer plans; a reduced
 verifier checks) or `trivial` (documentation only; no verifier). A lighter step
@@ -80,6 +82,8 @@ outside dark mode until the operator reviews it (`/step-loop:dark off`).
 | D23 | An optional setting puts the verifier's report in the pull request word for word. | DECIDED 2026-12-28 |
 | D24 | Where `stops_tool.read` names a tool, an answer's sender and text are what that tool gives; a message delivered as a turn only says that something arrived. With `read: []` the turn's display name is all there is, and the README says how much weaker that is. The ids of both the turn and the read message are recorded where there are two. An answer to a stop that is already settled does nothing. | DECIDED 2026-12-28 |
 | D25 | With `stops_to` set, a run that ends without a stop sends one message to that address: why it ended, what was merged, what is parked with its open stops, and what is held back with its reason. It has no id and settles nothing. If the tool does not say that it was sent, the loop says so at the terminal and does not wait. | DECIDED 2026-12-30 |
+| D26 | `/step-loop:whats-new`, only typed, is for after an update of the plugin. It shows what is new since the version this repository was last set up for, what happens by itself apart from what is there but off, looks for what has to be put right, and offers changes one at a time. It writes only what the operator accepts, commits nothing, and does not update the plugin. | DECIDED 2026-12-31 |
+| D27 | `STEP-LOOP.md` records the plugin version it was last set up for, in a line that `/step-loop:init` and `/step-loop:whats-new` write. The loop works the same without it. What is new is read from the README's upgrade notes, and what a key allows from init's own text: there is no second copy of either. | DECIDED 2026-12-31 |
 
 ## The count
 
@@ -360,3 +364,44 @@ its fakes, for the last criterion but one.
   what steps 06 to 11 never reached, gives pull request 26 as the source for step 11's second
   commit, and lists this message among what was not tried live. The trial of answers is still
   listed as to be run again.
+
+## Step 13: `/step-loop:whats-new` and version 0.5.1
+
+**Goal.** After an update of the plugin, an operator can type one command and learn what is
+new for their repository and what, if anything, to do about it.
+
+Today they have to find and read the upgrade notes themselves, or run `/step-loop:init`
+again, which goes through the whole setup and does not say what has changed.
+
+**Build.** `skills/whats-new/SKILL.md`, a small script beside the others for what code can
+decide, its test, `skills/init/SKILL.md` (the version line, and one place for what both
+skills need), `README.md`, `.claude-plugin/plugin.json`, and `examples/` if the form of
+`STEP-LOOP.md` there needs the line. Keep it small.
+
+**Acceptance.**
+- Given the version a repository was set up for and the installed one, code picks the upgrade
+  notes to show: every version after the first up to the second, newest first, and compared as
+  versions (0.10.0 is after 0.9.0). The tests cover the same version, an older plugin than the
+  recorded one, a line that is missing or no version, and notes that are missing for a version.
+  The notes come from the README of the installed plugin, and a test runs on the real one.
+- *(reading)* The skill can only be typed. Its description says that it is for after an update
+  and does not update the plugin.
+- *(reading)* If the repository matches the installed version, it says so and gives the command
+  that updates the plugin. If the version line is missing, it says so and asks which version to
+  start from, with a proposal and its reason.
+- *(reading)* It says what now happens by itself apart from what is there but off. It checks
+  what the notes ask for in this repository, such as the line in `.gitignore`, and reports only
+  what is not right.
+- *(reading)* It asks about one change at a time and writes only what is accepted. What was
+  turned down is not offered again for that version. It takes addresses, tools and commands
+  from the operator's own words, as init does. It writes the version line only at the end and
+  with the operator's yes, and never commits or pushes.
+- *(reading)* While a step is in progress it changes nothing, and says to come back after it.
+- *(reading)* Init writes the version line, in a new setup and in a revision that the operator
+  accepts. Nothing in the loop needs the line.
+- *(reading)* D27's "no second copy" holds: neither the notes nor what a key allows is written
+  out in the new skill.
+- `.claude-plugin/plugin.json` says `0.5.1`, and `claude plugin validate .` passes.
+- *(reading)* The README has the command, the version line and "Upgrading to 0.5.1", and "What
+  has been checked" is true for 0.5.1: it says at which commit the operator's trials ran and
+  that the new skill has not been tried live.
